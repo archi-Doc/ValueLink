@@ -55,35 +55,6 @@ public class Member
         return member;
     }
 
-    private static bool HasPlainStorage(ISymbol? symbol)
-    {
-        if (symbol is IFieldSymbol)
-        {
-            return true;
-        }
-
-        if (symbol is IPropertySymbol { IsPartialDefinition: false, IsVirtual: false, IsAbstract: false, IsOverride: false } property)
-        {
-            foreach (var reference in property.DeclaringSyntaxReferences)
-            {
-                if (reference.GetSyntax() is PropertyDeclarationSyntax { AccessorList: { } list })
-                {
-                    foreach (var accessor in list.Accessors)
-                    {
-                        if (accessor.Body is not null || accessor.ExpressionBody is not null)
-                        {
-                            return false;
-                        }
-                    }
-
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
     public Member(ValueLinkObject obj, Linkage? linkage, bool journaling, string generatedName)
     {
         this.Object = obj;
@@ -164,9 +135,11 @@ public class Member
                     this.Object.TypeObject.GetRawInformation(out var typeSymbol, out _, out _);
                     var valueEquals = $"EqualityComparer<{this.Object.TypeObjectWithNullable?.FullNameWithNullable}>.Default.Equals((this.instance ?? this.original).{this.Object.SimpleName}, value)";
                     var referenceEquals = $"ReferenceEquals((this.instance ?? this.original).{this.Object.SimpleName}, value)";
-                    var comparison = typeSymbol is ITypeSymbol { IsValueType: true } ? valueEquals
-                        : typeSymbol is ITypeSymbol { IsReferenceType: true } ? referenceEquals
-                        : $"typeof({type}).IsValueType ? {valueEquals} : {referenceEquals}";
+                    var comparison = typeSymbol is ITypeSymbol { IsValueType: true }
+                        ? valueEquals
+                        : typeSymbol is ITypeSymbol { IsReferenceType: true }
+                            ? referenceEquals
+                            : $"typeof({type}).IsValueType ? {valueEquals} : {referenceEquals}";
                     ssb.AppendLine($"if ({comparison}) return;");
                 }
 
@@ -177,6 +150,35 @@ public class Member
                 }
             }
         }
+    }
+
+    private static bool HasPlainStorage(ISymbol? symbol)
+    {
+        if (symbol is IFieldSymbol)
+        {
+            return true;
+        }
+
+        if (symbol is IPropertySymbol { IsPartialDefinition: false, IsVirtual: false, IsAbstract: false, IsOverride: false } property)
+        {
+            foreach (var reference in property.DeclaringSyntaxReferences)
+            {
+                if (reference.GetSyntax() is PropertyDeclarationSyntax { AccessorList: { } list })
+                {
+                    foreach (var accessor in list.Accessors)
+                    {
+                        if (accessor.Body is not null || accessor.ExpressionBody is not null)
+                        {
+                            return false;
+                        }
+                    }
+
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /*public void GenerateWriterProperty2(ScopingStringBuilder ssb)

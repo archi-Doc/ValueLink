@@ -218,6 +218,7 @@ public partial class AdditionalMethodClass
 }
 
 // An example of an object with the IsolationLevel set to RepeatableRead.
+
 /// <summary>
 /// Demonstrates record updates through repeatable-read writers.
 /// </summary>
