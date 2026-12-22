@@ -238,7 +238,10 @@ public class ObservableChain<T> : IReadOnlyCollection<T>, ICollection, INotifyCo
     /// <returns>The element at the specified index.</returns>
     public T this[int index]
     {
-        get => this.chain[index];
+        get
+        {
+            return this.chain[index];
+        }
 
         set
         {

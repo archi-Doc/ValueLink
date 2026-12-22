@@ -265,7 +265,11 @@ public class UnorderedChain<TKey, TObj> : IReadOnlyCollection<TObj>, ICollection
         /// </summary>
         public int NodeIndex
         {
-            get => this.RawIndex - 1;
+            get
+            {
+                return this.RawIndex - 1;
+            }
+
             internal set
             {
                 this.RawIndex = value + 1;
