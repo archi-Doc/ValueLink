@@ -204,21 +204,21 @@ public class OrderedChain<TKey, TObj> : IReadOnlyCollection<TObj>, ICollection
     }
 
     /// <summary>
-    /// Enumerates elements with the specified key.
+    /// Enumerates elements with the specified key, without allocation when used directly in a foreach statement.
     /// </summary>
     /// <param name="key">The key to search in a collection.</param>
     /// <returns>The elements with the specified key.</returns>
-    public IEnumerable<TObj> Enumerate(TKey? key) => this.chain.EnumerateValues(key);
+    public OrderedMultiMap<TKey, TObj>.MatchedValueEnumerable Enumerate(TKey? key) => this.chain.EnumerateValues(key);
 
     /// <summary>
     /// Gets the keys in chain enumeration order, including duplicates.
     /// </summary>
-    public IEnumerable<TKey> Keys => this.chain.Keys;
+    public OrderedMultiMap<TKey, TObj>.KeyEnumerable Keys => this.chain.Keys;
 
     /// <summary>
     /// Gets the objects in chain enumeration order.
     /// </summary>
-    public IEnumerable<TObj> Objects => this.chain.Values;
+    public OrderedMultiMap<TKey, TObj>.ValueEnumerable Objects => this.chain.Values;
 
     /// <summary>
     /// Gets the key-object pairs in chain enumeration order.
@@ -244,12 +244,12 @@ public class OrderedChain<TKey, TObj> : IReadOnlyCollection<TObj>, ICollection
     /// <summary>
     /// Gets the first object.
     /// </summary>
-    public TObj? First => this.chain.First == null ? default(TObj) : this.chain.First.Value;
+    public TObj? First => this.chain.First is { } node ? node.Value : default;
 
     /// <summary>
     /// Gets the last object.
     /// </summary>
-    public TObj? Last => this.chain.Last == null ? default(TObj) : this.chain.Last.Value;
+    public TObj? Last => this.chain.Last is { } node ? node.Value : default;
 
     /// <summary>
     /// Returns the first object whose key is at least the requested key in the chain's comparison order.
@@ -313,13 +313,13 @@ public class OrderedChain<TKey, TObj> : IReadOnlyCollection<TObj>, ICollection
         /// Gets the previous object in the chain, or <c>default</c> if this link is not associated
         /// with a node or there is no previous node.
         /// </summary>
-        public TObj? Previous => this.Node == null || this.Node.Previous == null ? default(TObj) : this.Node.Previous.Value;
+        public TObj? Previous => this.Node?.Previous is { } node ? node.Value : default;
 
         /// <summary>
         /// Gets the next object in the chain, or <c>default</c> if this link is not associated
         /// with a node or there is no next node.
         /// </summary>
-        public TObj? Next => this.Node == null || this.Node.Next == null ? default(TObj) : this.Node.Next.Value;
+        public TObj? Next => this.Node?.Next is { } node ? node.Value : default;
 
         /// <summary>
         /// Gets or sets the underlying node in the <see cref="OrderedMultiMap{TKey, TObj}"/> that this link refers to.

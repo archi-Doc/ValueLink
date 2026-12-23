@@ -57,12 +57,12 @@ public class QueueListChain<T> : IReadOnlyCollection<T>, ICollection
     /// <returns>The object at the beginning of the queue.</returns>
     public T Peek()
     {
-        if (this.chain.First == null)
+        if (this.chain.First is not { } node)
         {
             throw new InvalidOperationException("Queue empty.");
         }
 
-        return this.chain.First.Value;
+        return node.Value;
     }
 
     /// <summary>
@@ -72,13 +72,13 @@ public class QueueListChain<T> : IReadOnlyCollection<T>, ICollection
     /// <returns>true if there is an object at the beginning of the <see cref="QueueListChain{T}"/>; false if the <see cref="QueueListChain{T}"/> is empty.</returns>
     public bool TryPeek([MaybeNullWhen(false)] out T result)
     {
-        if (this.chain.First == null)
+        if (this.chain.First is not { } node)
         {
-            result = default(T);
+            result = default;
             return false;
         }
 
-        result = this.chain.First.Value;
+        result = node.Value;
         return true;
     }
 
@@ -88,12 +88,12 @@ public class QueueListChain<T> : IReadOnlyCollection<T>, ICollection
     /// <returns>The object removed from the beginning of the <see cref="QueueListChain{T}"/>.</returns>
     public T Dequeue()
     {
-        if (this.chain.First == null)
+        if (this.chain.First is not { } node)
         {
             throw new InvalidOperationException("Queue empty.");
         }
 
-        var t = this.chain.First.Value;
+        var t = node.Value;
         ref Link link = ref this.objectToLink(t);
         if (link.Node != null)
         {
@@ -111,13 +111,13 @@ public class QueueListChain<T> : IReadOnlyCollection<T>, ICollection
     /// <returns>true if there is an object at the beginning of the <see cref="QueueListChain{T}"/>; false if the <see cref="QueueListChain{T}"/> is empty.</returns>
     public bool TryDequeue([MaybeNullWhen(false)] out T result)
     {
-        if (this.chain.First == null)
+        if (this.chain.First is not { } node)
         {
-            result = default(T);
+            result = default;
             return false;
         }
 
-        result = this.chain.First.Value;
+        result = node.Value;
         ref Link link = ref this.objectToLink(result);
         if (link.Node != null)
         {
@@ -287,12 +287,12 @@ public class QueueListChain<T> : IReadOnlyCollection<T>, ICollection
         /// <summary>
         /// Gets the previous object.
         /// </summary>
-        public T? Previous => this.Node == null || this.Node.Previous == null ? default(T) : this.Node.Previous.Value;
+        public T? Previous => this.Node?.Previous is { } node ? node.Value : default;
 
         /// <summary>
         /// Gets the next object.
         /// </summary>
-        public T? Next => this.Node == null || this.Node.Next == null ? default(T) : this.Node.Next.Value;
+        public T? Next => this.Node?.Next is { } node ? node.Value : default;
 
         internal UnorderedLinkedList<T>.Node? Node { get; set; }
     }
@@ -309,12 +309,12 @@ public class QueueListChain<T> : IReadOnlyCollection<T>, ICollection
     /// </summary>
     public void Clear()
     {
-        while (this.chain.Last is { } node)
+        for (var node = this.chain.First; node is not null; node = node.Next)
         {
-            ref Link link = ref this.objectToLink(node.Value);
-            this.chain.Remove(node);
-            link.Node = null;
+            this.objectToLink(node.Value).Node = null;
         }
+
+        this.chain.Clear();
     }
 
     void ICollection.CopyTo(Array array, int index) => ((ICollection)this.chain).CopyTo(array, index);

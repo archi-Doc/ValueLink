@@ -7,10 +7,46 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Arc.Collections;
+using Arc.Threading;
+using Tinyhand;
+using ValueLink;
 using ValueLink.Integrality;
 using Xunit;
 
 namespace xUnitTest.Coverage;
+
+/// <summary>
+/// Provides a synchronization fixture whose owner supplies its own lock.
+/// </summary>
+[TinyhandObject]
+[ValueLinkObject(Integrality = true)]
+public partial class LockProviderIntegralityClass
+{
+    /// <summary>
+    /// Adds a lock to the generated owner.
+    /// </summary>
+    public partial class GoshujinClass : ILockProvider
+    {
+        public Lock LockObject { get; } = new();
+    }
+
+    /// <summary>
+    /// Trims the smallest identifier and verifies that the owner is locked.
+    /// </summary>
+    public class Integrality : Integrality<GoshujinClass, LockProviderIntegralityClass>
+    {
+        public override int Trim(GoshujinClass goshujin, int integratedCount)
+        {
+            Assert.True(goshujin.LockObject.IsHeldByCurrentThread);
+            goshujin.IdChain.First!.Goshujin = null;
+            return 1;
+        }
+    }
+
+    [Key(0)]
+    [Link(Primary = true, Unique = true, Type = ChainType.Ordered)]
+    public int Id { get; set; }
+}
 
 /// <summary>
 /// Tests synchronization packets, limits, hashes, and failures.
@@ -221,6 +257,71 @@ public class IntegralityProtocolTest
         var retry = await engine.Integrate(owner, (request, _) => Task.FromResult(engine.Differentiate(target, request)), TestContext.Current.CancellationToken);
         Assert.True(retry.IsSuccess);
         Assert.Equal(3, owner.Count);
+    }
+
+    [Theory]
+    [InlineData(IntegralityResult.Incomplete)]
+    [InlineData(IntegralityResult.InvalidData)]
+    public async Task AnErrorReplyToTheProbeEndsTheSynchronization(IntegralityResult expected)
+    {
+        var owner = Create(2);
+        var calls = 0;
+        var result = await Engine().Integrate(owner, (_, _) =>
+        {
+            calls++;
+            return Task.FromResult(expected == IntegralityResult.Incomplete ? IntegralityResultHelper.IncompleteMemory : IntegralityResultHelper.InvalidDataMemory);
+        }, TestContext.Current.CancellationToken);
+        Assert.Equal(expected, result.Result);
+        Assert.Equal(0, result.IterationCount);
+        Assert.False(result.IsModified);
+        Assert.Equal(1, calls);
+        Assert.Equal(2, owner.Count);
+    }
+
+    [Theory]
+    [InlineData(IntegralityPacketType.Probe)]
+    [InlineData(IntegralityPacketType.Get)]
+    public async Task TruncatedResponsesAreRejected(IntegralityPacketType truncated)
+    {
+        var engine = Engine();
+        var source = Create(0);
+        var target = Create(5);
+        var result = await engine.Integrate(source, (request, _) =>
+        {
+            var response = engine.Differentiate(target, request);
+            if (request.Span[0] != (byte)truncated)
+            {
+                return Task.FromResult(response);
+            }
+
+            try
+            {
+                return Task.FromResult(BytePool.RentedArray.CreateFrom(response.Span[..^1].ToArray()).AsMemory());
+            }
+            finally
+            {
+                response.Return();
+            }
+        }, TestContext.Current.CancellationToken);
+        Assert.Equal(IntegralityResult.InvalidData, result.Result);
+        Assert.Equal(source.Count, result.IntegratedCount);
+        Assert.InRange(source.Count, 0, 4);
+    }
+
+    [Fact]
+    public async Task TrimmingHoldsTheLockOfALockProvider()
+    {
+        var engine = new LockProviderIntegralityClass.Integrality { MaxItems = 10, RemoveIfItemNotFound = true };
+        var source = new LockProviderIntegralityClass.GoshujinClass();
+        var target = new LockProviderIntegralityClass.GoshujinClass();
+        target.Add(new() { Id = 1 });
+        target.Add(new() { Id = 2 });
+        var result = await engine.Integrate(source, (request, _) => Task.FromResult(engine.Differentiate(target, request)), TestContext.Current.CancellationToken);
+        Assert.Equal(IntegralityResult.Incomplete, result.Result); // The trimmed owner no longer matches its target.
+        Assert.Equal(2, result.IntegratedCount);
+        Assert.Equal(1, result.TrimmedCount);
+        Assert.Equal(2, Assert.Single(source).Id);
+        Assert.False(source.LockObject.IsHeldByCurrentThread);
     }
 
     [Fact]

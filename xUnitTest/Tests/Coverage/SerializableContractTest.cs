@@ -188,4 +188,26 @@ public class SerializableContractTest
         });
         Assert.False(owner.LockObject.IsLocked);
     }
+
+    [Fact]
+    public async Task DeleteWaitsForTheOwnerLockWithoutBlockingTheCaller()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var owner = new SerializableEntry.GoshujinClass();
+        var item = new SerializableEntry { Id = 1, Goshujin = owner };
+        Task deletion;
+        using (owner.LockObject.EnterScope())
+        {
+            var call = Task.Factory.StartNew(() => owner.DeleteAll(DateTime.UnixEpoch, true), token, TaskCreationOptions.None, TaskScheduler.Default);
+            deletion = await call.WaitAsync(TimeSpan.FromSeconds(10), token); // The call returns while the lock is held.
+            Assert.False(deletion.IsCompleted);
+            Assert.Equal(0, item.DeleteCalls);
+            Assert.Same(item, Assert.Single(owner.IdChain));
+        }
+
+        await deletion.WaitAsync(TimeSpan.FromSeconds(10), token);
+        Assert.Empty(owner.GetArray());
+        Assert.Equal(1, item.DeleteCalls);
+        Assert.False(owner.LockObject.IsLocked);
+    }
 }

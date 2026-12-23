@@ -96,6 +96,27 @@ public class ReadCommittedContractTest
         Assert.Equal(0, point.LockCalls);
     }
 
+    [Fact]
+    public void SnapshotsSupportOwnersWithCustomEnumeration()
+    {
+        var owner = new Owner();
+        var points = new[] { owner.GetObject(1, AcquisitionMode.CreateOnly)!, owner.GetObject(2, AcquisitionMode.CreateOnly)! };
+        owner.Objects = Iterate();
+        Assert.Equal(points, owner.GetArray());
+        owner.Objects = new ArrayList(points);
+        Assert.Equal(points, owner.GetArray());
+        owner.Objects = "No points";
+        Assert.Empty(owner.GetArray());
+
+        IEnumerable<Point> Iterate()
+        {
+            foreach (var x in points)
+            {
+                yield return x;
+            }
+        }
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
@@ -145,6 +166,31 @@ public class ReadCommittedContractTest
     }
 
     [Fact]
+    public async Task OwnerDeletionWaitsForProtectedDataPoints()
+    {
+        var owner = new Owner();
+        var point = owner.GetObject(1, AcquisitionMode.CreateOnly)!;
+        Assert.True(ObjectProtectionStateHelper.TryProtect(ref point.GetProtectionStateRef()));
+        var deletion = owner.DeleteAll(default, true);
+        try
+        {
+            Assert.False(deletion.IsCompleted);
+            Assert.False(owner.IsValid);
+            Assert.Empty(owner.Points);
+            Assert.Equal(0, point.DeleteCalls);
+        }
+        finally
+        {
+            ObjectProtectionStateHelper.Unprotect(ref point.GetProtectionStateRef());
+        }
+
+        await deletion.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.Equal(ObjectProtectionState.Deleted, (ObjectProtectionState)point.GetProtectionStateRef());
+        Assert.Equal(1, point.DeleteCalls);
+        Assert.True(point.DeleteJournal);
+    }
+
+    [Fact]
     public async Task OwnerStoreAndDeleteVisitEveryDataPoint()
     {
         var owner = new Owner();
@@ -170,10 +216,11 @@ public class ReadCommittedContractTest
     {
         public override Lock LockObject { get; } = new();
         public Dictionary<int, Point> Points { get; } = new();
+        public IEnumerable? Objects { get; set; }
         public int NewCalls { get; private set; }
         public void ClearChains() => this.Points.Clear();
         public void ClearAll() => this.Points.Clear();
-        public IEnumerable EnumerateObjects() => this.Points.Values;
+        public IEnumerable EnumerateObjects() => this.Objects ?? this.Points.Values;
         public Task<bool> StoreAll(StoreMode mode) => this.GoshujinStoreData(mode);
         public Task DeleteAll(DateTime deadline, bool journal) => this.GoshujinDeleteData(deadline, journal);
         protected override Point? FindObject(int key) => this.Points.GetValueOrDefault(key);

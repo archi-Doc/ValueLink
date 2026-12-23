@@ -242,7 +242,17 @@ public class SlidingListChain<T> : IReadOnlyCollection<T>, ICollection
     /// <summary>
     /// Gets the first element of the <see cref="SlidingListChain{T}"/>, or a default value if the <see cref="SlidingListChain{T}"/> contains no elements.
     /// </summary>
-    public T? First => this.chain.GetFirstOrDefault();
+    /// <remarks>
+    /// Reading this property never advances the window, even when empty positions precede the first element.
+    /// </remarks>
+    public T? First
+    {
+        get
+        {// SlidingList<T>.GetFirstOrDefault() is not read-only: it drops the leading holes and invalidates their positions.
+            var enumerator = this.chain.GetEnumerator();
+            return enumerator.MoveNext() ? enumerator.Current : default;
+        }
+    }
 
     /// <summary>
     /// Gets the logical position at the start of the window, even when empty.

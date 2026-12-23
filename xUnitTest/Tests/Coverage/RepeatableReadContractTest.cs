@@ -22,9 +22,12 @@ public partial record TrackedEntry : IStructuralObject
     public int DeleteCalls { get; private set; }
     public bool DeleteJournal { get; private set; }
     public DateTime DeleteDeadline { get; private set; }
+    public bool StoreFails { get; private set; }
     IStructuralRoot? IStructuralObject.StructuralRoot { get; set; }
     IStructuralObject? IStructuralObject.StructuralParent { get; set; }
     int IStructuralObject.StructuralKey { get; set; }
+
+    public Task<bool> StoreData(StoreMode mode) => Task.FromResult(!this.StoreFails);
 
     public Task DeleteData(DateTime forceDeleteAfter, bool writeJournal)
     {
@@ -142,6 +145,33 @@ public class RepeatableReadContractTest
         Assert.Equal(0, owner.AcquisitionCount);
     }
 
+    [Fact]
+    public async Task UnownedRecordsUseOnlyTheirWriterLock()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var record = new TrackedEntry();
+        using (var writer = record.TryLock())
+        {
+            Assert.NotNull(writer);
+            Assert.Null(await record.TryLockAsync(0, token));
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(async () => await record.TryLockAsync(-2, token));
+        }
+
+        using (var writer = await record.TryLockAsync(0, token))
+        {
+            Assert.NotNull(writer);
+            writer.Value = 3;
+            var updated = writer.Commit()!;
+            Assert.Equal(3, updated.Value);
+            Assert.Null(updated.Goshujin);
+        }
+
+        Assert.Equal(0, record.Value);
+        Assert.Equal(RepeatableReadObjectState.Obsolete, record.State);
+        Assert.Null(record.TryLock());
+        Assert.Null(await record.TryLockAsync(0, token));
+    }
+
     [Theory]
     [InlineData(0, false)]
     [InlineData(0, true)]
@@ -203,6 +233,104 @@ public class RepeatableReadContractTest
         };
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void InterruptedAcquisitionDoesNotLeakSemaphoreCounts(int entryPoint)
+    {
+        var owner = new TrackedEntry.GoshujinClass();
+        using (var held = owner.TryLock(1, AcquisitionMode.CreateOnly))
+        {
+            Assert.NotNull(held);
+            held.Commit();
+            Exception? error = null;
+            var thread = new Thread(() => error = Record.Exception(() =>
+            {
+                using var blocked = entryPoint switch
+                {
+                    0 => owner.TryLock(1),
+                    1 => owner.TryLock(g => g.TryGet(1)),
+                    _ => owner.TryGet(1)!.TryLock(),
+                };
+            }));
+            thread.IsBackground = true;
+            thread.Start();
+            Assert.True(SpinWait.SpinUntil(() => owner.AcquisitionCount == 2, TimeSpan.FromSeconds(10)));
+            thread.Interrupt();
+            Assert.True(thread.Join(TimeSpan.FromSeconds(10)));
+            Assert.IsType<ThreadInterruptedException>(error);
+            Assert.Equal(1, owner.AcquisitionCount);
+        }
+
+        Assert.Equal(0, owner.AcquisitionCount);
+        using var retry = owner.TryLock(1);
+        Assert.NotNull(retry);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ThrowingSelectorAfterADiscardedRecordDoesNotLeakSemaphoreCounts(bool asynchronous)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var owner = new TrackedEntry.GoshujinClass();
+        var calls = 0;
+        Task<TrackedEntry.WriterClass?> waiting;
+        using (var creator = owner.TryLock(1, AcquisitionMode.CreateOnly))
+        {
+            Assert.NotNull(creator);
+            waiting = asynchronous ?
+                owner.TryLockAsync(g => Interlocked.Increment(ref calls) == 1 ? g.TryGet(1) : throw new InvalidOperationException("Selector failed."), 10_000, token).AsTask() :
+                Task.Run(() => owner.TryLock(g => Interlocked.Increment(ref calls) == 1 ? g.TryGet(1) : throw new InvalidOperationException("Selector failed.")), token);
+            Assert.True(SpinWait.SpinUntil(() => owner.AcquisitionCount == 2, TimeSpan.FromSeconds(10)));
+        } // Discards the uncommitted record, so the waiter has to select again.
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => waiting.WaitAsync(TimeSpan.FromSeconds(10), token));
+        Assert.Equal(2, calls);
+        Assert.Equal(0, owner.AcquisitionCount);
+        Assert.True(await owner.StoreAll(StoreMode.TryRelease));
+    }
+
+    [Theory]
+    [InlineData(false, AcquisitionMode.GetOnly)]
+    [InlineData(true, AcquisitionMode.GetOnly)]
+    [InlineData(false, AcquisitionMode.GetOrCreate)]
+    [InlineData(true, AcquisitionMode.GetOrCreate)]
+    public async Task WaitersRetryAfterTheCreatorDiscardsItsRecord(bool asynchronous, AcquisitionMode mode)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var owner = new TrackedEntry.GoshujinClass();
+        Task<TrackedEntry.WriterClass?> waiting;
+        TrackedEntry discarded;
+        using (var creator = owner.TryLock(1, AcquisitionMode.CreateOnly))
+        {
+            Assert.NotNull(creator);
+            discarded = owner.TryGet(1)!;
+            waiting = asynchronous ?
+                owner.TryLockAsync(1, 10_000, token, mode).AsTask() :
+                Task.Run(() => owner.TryLock(1, mode), token);
+            Assert.True(SpinWait.SpinUntil(() => owner.AcquisitionCount == 2, TimeSpan.FromSeconds(10)));
+        }
+
+        using (var writer = await waiting.WaitAsync(TimeSpan.FromSeconds(10), token))
+        {
+            if (mode == AcquisitionMode.GetOnly)
+            {
+                Assert.Null(writer);
+            }
+            else
+            {
+                Assert.NotNull(writer);
+                Assert.NotSame(discarded, writer.Commit());
+                Assert.Equal(1, owner.AcquisitionCount);
+            }
+        }
+
+        Assert.Equal(mode == AcquisitionMode.GetOnly ? 0 : 1, owner.Count);
+        Assert.Equal(0, owner.AcquisitionCount);
+    }
+
     [Fact]
     public async Task ConcurrentWritersDoNotLoseCommittedUpdates()
     {
@@ -227,6 +355,54 @@ public class RepeatableReadContractTest
         Assert.Equal(32, owner.TryGet(1)!.Value);
         Assert.Equal(0, owner.AcquisitionCount);
         Assert.Single(owner);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task InvalidTimeoutsDoNotLeakSemaphoreCounts(int entryPoint)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var owner = new TrackedEntry.GoshujinClass();
+        using (var writer = owner.TryLock(1, AcquisitionMode.CreateOnly))
+        {
+            Assert.NotNull(writer);
+            writer.Commit();
+        }
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(async () =>
+        {
+            using var writer = await (entryPoint switch
+            {
+                0 => owner.TryLockAsync(1, -2, token),
+                1 => owner.TryLockAsync(g => g.TryGet(1), -2, token),
+                _ => owner.TryGet(1)!.TryLockAsync(-2, token),
+            });
+        });
+        Assert.Equal(0, owner.AcquisitionCount);
+        Assert.True(await owner.StoreAll(StoreMode.TryRelease));
+    }
+
+    [Theory]
+    [InlineData(StoreMode.StoreOnly, GoshujinState.Valid)]
+    [InlineData(StoreMode.TryRelease, GoshujinState.Releasing)]
+    [InlineData(StoreMode.ForceRelease, GoshujinState.Releasing)]
+    public async Task StoreReportsFailingRecordsUntilTheOwnerIsObsolete(StoreMode mode, GoshujinState expected)
+    {
+        var owner = new TrackedEntry.GoshujinClass();
+        using (var writer = owner.TryLock(1, AcquisitionMode.CreateOnly))
+        {
+            Assert.NotNull(writer);
+            writer.StoreFails = true;
+            writer.Commit();
+        }
+
+        Assert.False(await owner.StoreAll(mode));
+        Assert.Equal(expected, owner.State);
+        await owner.DeleteAll(default, false);
+        Assert.Equal(GoshujinState.Obsolete, owner.State);
+        Assert.True(await owner.StoreAll(mode));
     }
 
     [Fact]

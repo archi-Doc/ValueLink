@@ -73,11 +73,16 @@ public abstract class SerializableGoshujin<TObject, TGoshujin> : ISerializableSe
     protected async Task GoshujinDeleteData(DateTime forceDeleteAfter, bool writeJournal)
     {
         TObject[] array;
-        using (this.LockObject.EnterScope())
+        await this.LockObject.EnterAsync().ConfigureAwait(false);
+        try
         {
             var g = (IGoshujin)this;
             array = Internal.ChainHelper.ToArray<TObject>(g);
             g.ClearChains();
+        }
+        finally
+        {
+            this.LockObject.Exit();
         }
 
         foreach (var x in array)

@@ -49,7 +49,16 @@ public interface IRepeatableReadObject<TWriter>
             return null;
         }
 
-        this.WriterSemaphoreInternal.Enter();
+        try
+        {
+            this.WriterSemaphoreInternal.Enter();
+        }
+        catch
+        {// Interrupted while waiting. The writer lock was not acquired.
+            semaphore?.LockAndReleaseOne();
+            throw;
+        }
+
         if (this.State.IsInvalid())
         {
             this.WriterSemaphoreInternal.Exit();

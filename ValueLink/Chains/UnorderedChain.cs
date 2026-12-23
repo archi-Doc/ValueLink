@@ -209,21 +209,21 @@ public class UnorderedChain<TKey, TObj> : IReadOnlyCollection<TObj>, ICollection
     }
 
     /// <summary>
-    /// Enumerates elements with the specified key.
+    /// Enumerates elements with the specified key, without allocation when used directly in a foreach statement.
     /// </summary>
     /// <param name="key">The key to search in a collection.</param>
     /// <returns>The elements with the specified key.</returns>
-    public IEnumerable<TObj> Enumerate(TKey? key) => this.chain.EnumerateValues(key);
+    public UnorderedMap<TKey, TObj>.MatchedValueEnumerable Enumerate(TKey? key) => this.chain.EnumerateValues(key);
 
     /// <summary>
     /// Gets the keys in chain enumeration order, including duplicates.
     /// </summary>
-    public IEnumerable<TKey> Keys => this.chain.Keys;
+    public UnorderedMap<TKey, TObj>.KeyEnumerable Keys => this.chain.Keys;
 
     /// <summary>
     /// Gets the objects in chain enumeration order.
     /// </summary>
-    public IEnumerable<TObj> Objects => this.chain.Values;
+    public UnorderedMap<TKey, TObj>.ValueEnumerable Objects => this.chain.Values;
 
     /// <summary>
     /// Gets the key-object pairs in chain enumeration order.

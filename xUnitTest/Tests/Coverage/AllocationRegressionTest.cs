@@ -59,6 +59,105 @@ public class AllocationRegressionTest
         Assert.Equal(2, chain.Count);
     }
 
+    [Theory]
+    [InlineData(ChainType.Ordered)]
+    [InlineData(ChainType.Unordered)]
+    public void KeyedQueriesDoNotBoxEnumerables(ChainType kind)
+    {
+        var owner = ChainContractTest.NewOwner();
+        foreach (var id in new[] { 1, 2, 2 })
+        {
+            new ChainItem(id) { Goshujin = owner };
+        }
+
+        var sum = 0;
+        AssertNoAllocation(() =>
+        {
+            sum = 0;
+            if (kind == ChainType.Ordered)
+            {
+                foreach (var x in owner.OrderedChain.Enumerate(2))
+                {
+                    sum += x.Id;
+                }
+
+                foreach (var x in owner.OrderedChain.Keys)
+                {
+                    sum += x * 10;
+                }
+
+                foreach (var x in owner.OrderedChain.Objects)
+                {
+                    sum += x.Id * 100;
+                }
+            }
+            else
+            {
+                foreach (var x in owner.HashChain.Enumerate(2))
+                {
+                    sum += x.Id;
+                }
+
+                foreach (var x in owner.HashChain.Keys)
+                {
+                    sum += x * 10;
+                }
+
+                foreach (var x in owner.HashChain.Objects)
+                {
+                    sum += x.Id * 100;
+                }
+            }
+        });
+        Assert.Equal(554, sum);
+    }
+
+    [Fact]
+    public void ObservableMutationsAllocateNothingWithoutCollectionSubscribers()
+    {
+        var owner = ChainContractTest.NewOwner();
+        var first = new ChainItem(1) { Goshujin = owner };
+        var second = new ChainItem(2) { Goshujin = owner };
+        var chain = owner.ObservableChain;
+        var notifications = 0;
+        ((INotifyPropertyChanged)chain).PropertyChanged += (_, _) => notifications++;
+        AssertNoAllocation(() =>
+        {
+            chain.Remove(first);
+            chain.Add(first);
+            chain.Insert(0, second);
+            chain.Move(0, 1);
+            chain[0] = second;
+            chain.Clear();
+            chain.Add(first);
+            chain.Add(second);
+        });
+        Assert.Equal(new[] { first, second }, chain);
+        Assert.NotEqual(0, notifications);
+    }
+
+    [Fact]
+    public void ListStorageIsAllocatedOnFirstUse()
+    {
+        var owner = new ClearAllItem.GoshujinClass();
+        var chain = owner.ItemsChain;
+        Assert.Empty(chain);
+        Assert.Equal(-1, chain.IndexOf(new ClearAllItem()));
+        Assert.Throws<ArgumentOutOfRangeException>(() => chain[0]);
+        Assert.Throws<ArgumentOutOfRangeException>(() => chain.RemoveAt(0));
+        chain.Clear();
+        chain.CopyTo(Array.Empty<ClearAllItem>(), 0);
+        var items = new ClearAllItem[9];
+        for (var i = 0; i < items.Length; i++)
+        {
+            items[i] = new() { Goshujin = owner };
+            Assert.Equal(i + 1, chain.Count);
+            Assert.Equal(i, items[i].ItemsLink.Index);
+        }
+
+        Assert.Equal(items, chain);
+    }
+
     [Fact]
     public void GeneratedNotificationsReuseArgumentsAcrossInstances()
     {

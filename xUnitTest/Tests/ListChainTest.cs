@@ -178,6 +178,27 @@ public class ListChainInsertTest
     }
 
     [Fact]
+    public void Insert_GrowsAnEmptyChain()
+    {
+        var g = new ListChainTestClass2.GoshujinClass();
+        var chain = g.ListChain;
+        chain.Capacity.Is(0);
+        for (var i = 0; i < 9; i++)
+        {
+            var obj = new ListChainTestClass2(i) { Goshujin = g, };
+            chain.Insert(0, obj);
+            chain.Count.Is(i + 1);
+            chain[0].Is(obj);
+        }
+
+        chain.Select(x => x.Id).Order().SequenceEqual(Enumerable.Range(0, 9)).IsTrue();
+        for (var i = 0; i < chain.Count; i++)
+        {
+            chain[i].ListLink.Index.Is(i);
+        }
+    }
+
+    [Fact]
     public void Indexer_RejectsIndexesPastCount()
     {
         var g = new ListChainTestClass.GoshujinClass();

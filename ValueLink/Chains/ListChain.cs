@@ -18,7 +18,6 @@ namespace ValueLink;
 public class ListChain<T> : IList<T>, IReadOnlyList<T>
 {
     private const int InitialCapacity = 4;
-    private const int MaxCapacity = 0X7FFFFFFF;
 
     /// <summary>
     /// Returns the owner of an object.
@@ -60,7 +59,7 @@ public class ListChain<T> : IList<T>, IReadOnlyList<T>
     private IGoshujin goshujin;
     private ObjectToGoshujinDelegate objectToGoshujin;
     private ObjectToLinkDelegate objectToLink;
-    private T[] array = new T[InitialCapacity];
+    private T[] array = []; // Allocated when the first object is added.
 
     /// <summary>
     /// Represents a link structure that maintains the position of an object within the <see cref="ListChain{T}"/>.
@@ -474,18 +473,12 @@ public class ListChain<T> : IList<T>, IReadOnlyList<T>
 
     private void DoubleCapacity()
     {
-        var newCapacity = this.array.Length * 2;
-        if ((uint)newCapacity > MaxCapacity)
-        {
-            newCapacity = MaxCapacity;
+        var newCapacity = this.array.Length == 0 ? InitialCapacity : this.array.Length * 2;
+        if ((uint)newCapacity > (uint)Array.MaxLength)
+        {// Too large for an array, or overflowed to a negative value.
+            newCapacity = Array.MaxLength;
         }
 
-        var newArray = new T[newCapacity];
-        if (this.Count > 0)
-        {
-            Array.Copy(this.array, 0, newArray, 0, this.Count);
-        }
-
-        this.array = newArray;
+        Array.Resize(ref this.array, newCapacity);
     }
 }
