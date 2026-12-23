@@ -146,6 +146,20 @@ public class IsolationPrimitiveTest
     }
 
     [Fact]
+    public void ReleasingAnAcquiredOwnerKeepsItsCount()
+    {
+        IRepeatableReadSemaphore semaphore = new TestSemaphore();
+        Assert.True(semaphore.LockAndTryAcquireOne());
+        semaphore.LockAndSetReleasing();
+        Assert.Equal(GoshujinState.Releasing, semaphore.State);
+        Assert.False(semaphore.LockAndTryAcquireOne());
+        Assert.Equal(1, semaphore.AcquisitionCount);
+        semaphore.LockAndReleaseOne();
+        Assert.Equal(0, semaphore.AcquisitionCount);
+        Assert.False(semaphore.CanRelease); // Releasing has already started.
+    }
+
+    [Fact]
     public void ConcurrentSemaphoreAcquisitionsBalanceAndReleasePreventsNewWriters()
     {
         IRepeatableReadSemaphore semaphore = new TestSemaphore();

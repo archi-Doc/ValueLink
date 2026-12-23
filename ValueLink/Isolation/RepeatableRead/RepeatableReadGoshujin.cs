@@ -165,8 +165,7 @@ public abstract class RepeatableReadGoshujin<TKey, TObject, TGoshujin, TWriter> 
     {
         using (this.LockObject.EnterScope())
         {
-            var x = this.FindObject(key);
-            return x;
+            return this.FindObject(key);
         }
     }
 
@@ -191,60 +190,31 @@ public abstract class RepeatableReadGoshujin<TKey, TObject, TGoshujin, TWriter> 
     /// <returns>A writer to dispose after use, or null if acquisition is unavailable.</returns>
     public TWriter? TryLock(TKey key, AcquisitionMode acquisitionMode = AcquisitionMode.GetOnly)
     {
-        TObject? x = default;
-        int count = 0;
-        while (true)
+        var count = 0;
+        try
         {
-            using (this.LockObject.EnterScope())
+            while (true)
             {
-                x = this.FindObject(key);
+                var x = this.AcquireObject(key, acquisitionMode, ref count, out var created);
                 if (x is null)
-                {// No object
-                    if (acquisitionMode == AcquisitionMode.GetOnly ||
-                        acquisitionMode == AcquisitionMode.GetOnlyIgnoreState)
-                    {// Get
-                        ((IRepeatableReadSemaphore)this).Release(ref count);
-                        return default;
-                    }
-                    else
-                    {// Create, GetOrCreate
-                        if (!((IRepeatableReadSemaphore)this).TryAcquire(ref count))
-                        {
-                            return default;
-                        }
-
-                        x = this.CreateObject(key, ref count);
-                        goto Created; // Exit using (this.LockObject.EnterScope())
-                    }
+                {
+                    return default;
                 }
-                else
-                {// Exists
-                    if (acquisitionMode == AcquisitionMode.CreateOnly)
-                    {// Create
-                        ((IRepeatableReadSemaphore)this).Release(ref count);
-                        return default;
-                    }
-                    else
-                    {// Get, GetOrCreate
-                        if (!((IRepeatableReadSemaphore)this).TryAcquire(ref count))
-                        {
-                            return default;
-                        }
-
-                        // Exit using (this.LockObject.EnterScope())
-                    }
+                else if (created)
+                {
+                    return x.NewWriterInternal(); // Success (Create)
                 }
-            }
-
-            if (x.TryLockInternal(null) is { } writer)
-            {
-                return writer; // Success (Get)
+                else if (x.TryLockInternal(null) is { } writer)
+                {
+                    return writer; // Success (Get)
+                }
             }
         }
-
-Created:
-        x.WriterSemaphoreInternal.Enter();
-        return x.NewWriterInternal(); // Success (Create)
+        catch
+        {
+            ((IRepeatableReadSemaphore)this).LockAndRelease(ref count);
+            throw;
+        }
     }
 
     /// <summary>
@@ -274,99 +244,107 @@ Created:
     /// <returns>A task yielding a disposable writer, or null on timeout or unavailable acquisition.</returns>
     public async ValueTask<TWriter?> TryLockAsync(TKey key, int millisecondsTimeout, CancellationToken cancellationToken, AcquisitionMode acquisitionMode = AcquisitionMode.GetOnly)
     {
-        TObject? x = default;
-        int count = 0;
-        while (true)
+        var count = 0;
+        try
         {
-            using (this.LockObject.EnterScope())
+            while (true)
             {
-                x = this.FindObject(key);
+                var x = this.AcquireObject(key, acquisitionMode, ref count, out var created);
                 if (x is null)
-                {// No object
-                    if (acquisitionMode == AcquisitionMode.GetOnly ||
-                        acquisitionMode == AcquisitionMode.GetOnlyIgnoreState)
-                    {// Get
-                        ((IRepeatableReadSemaphore)this).Release(ref count);
-                        return default;
-                    }
-                    else
-                    {// Create, GetOrCreate
-                        if (!((IRepeatableReadSemaphore)this).TryAcquire(ref count))
-                        {
-                            return default;
-                        }
-
-                        x = this.CreateObject(key, ref count);
-                        goto Created; // Exit using (this.LockObject.EnterScope())
-                    }
+                {
+                    return default;
                 }
-                else
-                {// Exists
-                    if (acquisitionMode == AcquisitionMode.CreateOnly)
-                    {// Create
-                        ((IRepeatableReadSemaphore)this).Release(ref count);
-                        return default;
-                    }
-                    else
-                    {// Get, GetOrCreate
-                        if (!((IRepeatableReadSemaphore)this).TryAcquire(ref count))
-                        {
-                            return default;
-                        }
-
-                        // Exit using (this.LockObject.EnterScope())
-                    }
+                else if (created)
+                {
+                    return x.NewWriterInternal(); // Success (Create)
                 }
-            }
-
-            bool entered;
-            try
-            {
-                entered = await x.WriterSemaphoreInternal.EnterAsync(TimeSpan.FromMilliseconds(millisecondsTimeout), cancellationToken).ConfigureAwait(false);
-            }
-            catch
-            {
-                ((IRepeatableReadSemaphore)this).LockAndRelease(ref count);
-                throw;
-            }
-
-            if (entered)
-            {
-                if (x.State.IsInvalid())
+                else if (!await x.WriterSemaphoreInternal.EnterAsync(TimeSpan.FromMilliseconds(millisecondsTimeout), cancellationToken).ConfigureAwait(false))
+                {// Timeout/Canceled
+                    ((IRepeatableReadSemaphore)this).LockAndRelease(ref count);
+                    // SemaphoreLock returns false for both timeout and cancellation.
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return default;
+                }
+                else if (x.State.IsInvalid())
                 {
                     x.WriterSemaphoreInternal.Exit();
-                    ((IRepeatableReadSemaphore)this).LockAndRelease(ref count);
                 }
                 else
                 {
                     return x.NewWriterInternal(); // Success (Get)
                 }
             }
-            else
-            {// Timeout/Canceled
-                ((IRepeatableReadSemaphore)this).LockAndRelease(ref count);
-                // SemaphoreLock returns false for both timeout and cancellation.
-                cancellationToken.ThrowIfCancellationRequested();
-                return default;
-            }
         }
-
-Created:
-        x.WriterSemaphoreInternal.Enter();
-        return x.NewWriterInternal(); // Success (Create)
+        catch
+        {
+            ((IRepeatableReadSemaphore)this).LockAndRelease(ref count);
+            throw;
+        }
     }
 
-    private TObject CreateObject(TKey key, ref int count)
+    /// <summary>
+    /// Finds or creates the record and acquires one owner reference for the caller.
+    /// </summary>
+    /// <param name="key">The unique key of the record.</param>
+    /// <param name="acquisitionMode">Whether to retrieve an existing record, create one, or allow either operation.</param>
+    /// <param name="count">The number of owner references held by the caller; zero when this method returns null.</param>
+    /// <param name="created">Receives true if the record was created, in which case the caller also holds its writer lock.</param>
+    /// <returns>The record, or null if the mode does not permit the acquisition or the owner is invalid.</returns>
+    private TObject? AcquireObject(TKey key, AcquisitionMode acquisitionMode, ref int count, out bool created)
     {
+        created = false;
+        using (this.LockObject.EnterScope())
+        {
+            var x = this.FindObject(key);
+            if (x is null)
+            {// No object
+                if (acquisitionMode == AcquisitionMode.GetOnly ||
+                    acquisitionMode == AcquisitionMode.GetOnlyIgnoreState)
+                {// Get
+                    ((IRepeatableReadSemaphore)this).Release(ref count);
+                    return default;
+                }
+                else if (!((IRepeatableReadSemaphore)this).TryAcquire(ref count))
+                {// Create, GetOrCreate
+                    return default;
+                }
+
+                x = this.CreateObject(key);
+                created = true;
+                return x;
+            }
+            else
+            {// Exists
+                if (acquisitionMode == AcquisitionMode.CreateOnly)
+                {// Create
+                    ((IRepeatableReadSemaphore)this).Release(ref count);
+                    return default;
+                }
+
+                // Get, GetOrCreate
+                return ((IRepeatableReadSemaphore)this).TryAcquire(ref count) ? x : default;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Creates a record and links it to this owner. The caller must hold LockObject.
+    /// </summary>
+    /// <param name="key">The unique key of the record.</param>
+    /// <returns>The uncommitted record, whose writer lock is held by the caller.</returns>
+    private TObject CreateObject(TKey key)
+    {
+        var obj = this.NewObject(key);
+        obj.WriterSemaphoreInternal.Enter(); // Uncontended. Entering before the record is published makes its creator the first writer.
         try
         {
-            var obj = this.NewObject(key);
             TObject.AddToGoshujin(obj, (TGoshujin)this, true);
             return obj;
         }
         catch
-        {
-            ((IRepeatableReadSemaphore)this).Release(ref count);
+        {// An uncommitted record without a writer would make every later acquisition of the key retry forever.
+            TObject.RemoveFromGoshujin(obj, (TGoshujin)this, false);
+            obj.WriterSemaphoreInternal.Exit();
             throw;
         }
     }
@@ -378,31 +356,26 @@ Created:
     /// <returns>A writer to dispose after use, or null if acquisition is unavailable.</returns>
     public TWriter? TryLock(Func<RepeatableReadGoshujin<TKey, TObject, TGoshujin, TWriter>, TObject?> selector)
     {
-        TObject? x = default;
-        int count = 0;
-        while (true)
+        var count = 0;
+        try
         {
-            using (this.LockObject.EnterScope())
+            while (true)
             {
-                x = selector(this);
+                var x = this.AcquireObject(selector, ref count);
                 if (x is null)
-                {// No object
-                    ((IRepeatableReadSemaphore)this).Release(ref count);
+                {
                     return default;
                 }
-                else
-                {// Exists
-                    if (!((IRepeatableReadSemaphore)this).TryAcquire(ref count))
-                    {
-                        return default;
-                    }
+                else if (x.TryLockInternal(null) is { } writer)
+                {
+                    return writer; // Success (Get)
                 }
             }
-
-            if (x.TryLockInternal(null) is { } writer)
-            {
-                return writer; // Success (Get)
-            }
+        }
+        catch
+        {
+            ((IRepeatableReadSemaphore)this).LockAndRelease(ref count);
+            throw;
         }
     }
 
@@ -430,57 +403,59 @@ Created:
     /// <returns>A task yielding a disposable writer, or null on timeout or unavailable acquisition.</returns>
     public async ValueTask<TWriter?> TryLockAsync(Func<RepeatableReadGoshujin<TKey, TObject, TGoshujin, TWriter>, TObject?> selector, int millisecondsTimeout, CancellationToken cancellationToken)
     {
-        TObject? x = default;
-        int count = 0;
-        while (true)
+        var count = 0;
+        try
         {
-            using (this.LockObject.EnterScope())
+            while (true)
             {
-                x = selector(this);
+                var x = this.AcquireObject(selector, ref count);
                 if (x is null)
-                {// No object
-                    ((IRepeatableReadSemaphore)this).Release(ref count);
+                {
                     return default;
                 }
-                else
-                {// Exists
-                    if (!((IRepeatableReadSemaphore)this).TryAcquire(ref count))
-                    {
-                        return default;
-                    }
+                else if (!await x.WriterSemaphoreInternal.EnterAsync(TimeSpan.FromMilliseconds(millisecondsTimeout), cancellationToken).ConfigureAwait(false))
+                {// Timeout/Canceled
+                    ((IRepeatableReadSemaphore)this).LockAndRelease(ref count);
+                    // SemaphoreLock returns false for both timeout and cancellation.
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return default;
                 }
-            }
-
-            bool entered;
-            try
-            {
-                entered = await x.WriterSemaphoreInternal.EnterAsync(TimeSpan.FromMilliseconds(millisecondsTimeout), cancellationToken).ConfigureAwait(false);
-            }
-            catch
-            {
-                ((IRepeatableReadSemaphore)this).LockAndRelease(ref count);
-                throw;
-            }
-
-            if (entered)
-            {
-                if (x.State.IsInvalid())
+                else if (x.State.IsInvalid())
                 {
                     x.WriterSemaphoreInternal.Exit();
-                    ((IRepeatableReadSemaphore)this).LockAndRelease(ref count);
                 }
                 else
                 {
                     return x.NewWriterInternal(); // Success (Get)
                 }
             }
-            else
-            {// Timeout/Canceled
-                ((IRepeatableReadSemaphore)this).LockAndRelease(ref count);
-                // SemaphoreLock returns false for both timeout and cancellation.
-                cancellationToken.ThrowIfCancellationRequested();
+        }
+        catch
+        {
+            ((IRepeatableReadSemaphore)this).LockAndRelease(ref count);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Selects a record and acquires one owner reference for the caller.
+    /// </summary>
+    /// <param name="selector">A selector evaluated under the owner lock; return only an object owned by this owner.</param>
+    /// <param name="count">The number of owner references held by the caller; zero when this method returns null.</param>
+    /// <returns>The record, or null if none was selected or the owner is invalid.</returns>
+    private TObject? AcquireObject(Func<RepeatableReadGoshujin<TKey, TObject, TGoshujin, TWriter>, TObject?> selector, ref int count)
+    {
+        using (this.LockObject.EnterScope())
+        {
+            var x = selector(this);
+            if (x is null)
+            {// No object
+                ((IRepeatableReadSemaphore)this).Release(ref count);
                 return default;
             }
+
+            // Exists
+            return ((IRepeatableReadSemaphore)this).TryAcquire(ref count) ? x : default;
         }
     }
 }

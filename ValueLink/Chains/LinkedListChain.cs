@@ -242,12 +242,12 @@ public class LinkedListChain<T> : IReadOnlyCollection<T>, ICollection
     /// <summary>
     /// Gets the first object.
     /// </summary>
-    public T? First => this.chain.First == null ? default(T) : this.chain.First.Value;
+    public T? First => this.chain.First is { } node ? node.Value : default;
 
     /// <summary>
     /// Gets the last object.
     /// </summary>
-    public T? Last => this.chain.Last == null ? default(T) : this.chain.Last.Value;
+    public T? Last => this.chain.Last is { } node ? node.Value : default;
 
     /// <summary>
     /// Finds the first object equal to the specified object.
@@ -287,12 +287,12 @@ public class LinkedListChain<T> : IReadOnlyCollection<T>, ICollection
         /// <summary>
         /// Gets the previous object in the linked list, or null if this is the first object or not linked.
         /// </summary>
-        public T? Previous => this.Node == null || this.Node.Previous == null ? default(T) : this.Node.Previous.Value;
+        public T? Previous => this.Node?.Previous is { } node ? node.Value : default;
 
         /// <summary>
         /// Gets the next object in the linked list, or null if this is the last object or not linked.
         /// </summary>
-        public T? Next => this.Node == null || this.Node.Next == null ? default(T) : this.Node.Next.Value;
+        public T? Next => this.Node?.Next is { } node ? node.Value : default;
 
         /// <summary>
         /// Gets or sets the internal node reference in the underlying linked list structure.
@@ -312,12 +312,12 @@ public class LinkedListChain<T> : IReadOnlyCollection<T>, ICollection
     /// </summary>
     public void Clear()
     {
-        while (this.chain.Last is { } node)
+        for (var node = this.chain.First; node is not null; node = node.Next)
         {
-            ref Link link = ref this.objectToLink(node.Value);
-            this.chain.Remove(node);
-            link.Node = null;
+            this.objectToLink(node.Value).Node = null;
         }
+
+        this.chain.Clear();
     }
 
     void ICollection.CopyTo(Array array, int index) => ((ICollection)this.chain).CopyTo(array, index);

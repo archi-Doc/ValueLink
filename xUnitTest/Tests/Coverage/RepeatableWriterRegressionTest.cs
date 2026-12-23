@@ -175,6 +175,41 @@ public class RepeatableWriterRegressionTest
         Assert.Equal(RepeatableReadObjectState.Valid, record.State);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ThrowingAddedHookDuringCreationDoesNotLeaveAnUncommittedRecord(bool asynchronous)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var owner = new RejectedKeyRecord.GoshujinClass();
+        if (asynchronous)
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            {
+                using var writer = await owner.TryLockAsync(-1, 0, token, AcquisitionMode.GetOrCreate);
+            });
+        }
+        else
+        {
+            Assert.Throws<InvalidOperationException>(() => owner.TryLock(-1, AcquisitionMode.GetOrCreate));
+        }
+
+        Assert.Equal(0, owner.AcquisitionCount);
+        Assert.Empty(owner.GetArray());
+
+        // A remaining record would never become valid, so an acquisition of its key would retry forever.
+        var retry = Task.Run(() => owner.TryLock(-1), token);
+        Assert.Null(await retry.WaitAsync(TimeSpan.FromSeconds(10), token));
+        using (var writer = owner.TryLock(1, AcquisitionMode.CreateOnly))
+        {
+            Assert.NotNull(writer);
+            Assert.NotNull(writer.Commit());
+        }
+
+        Assert.Equal(0, owner.AcquisitionCount);
+        Assert.Single(owner.GetArray());
+    }
+
     [Fact]
     public void MovingIntoAnOwnerChecksAUniqueKeyWithoutAWriterMember()
     {
@@ -294,6 +329,24 @@ public partial record ThrowingHookRecord
         if (this.ThrowOnAdd)
         {
             throw new InvalidOperationException("Hook failed.");
+        }
+    }
+}
+
+/// <summary>
+/// Exercises creation cleanup when a link hook rejects a new record.
+/// </summary>
+[ValueLinkObject(Isolation = IsolationLevel.RepeatableRead)]
+public partial record RejectedKeyRecord
+{
+    [Link(Type = ChainType.Ordered, Primary = true, Unique = true)]
+    public int Id { get; private set; }
+
+    private void IdLinkAdded()
+    {
+        if (this.Id < 0)
+        {
+            throw new InvalidOperationException("Key rejected.");
         }
     }
 }

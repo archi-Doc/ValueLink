@@ -25,7 +25,7 @@ Features include ordered and hash indexes, lists, queues, stacks, observable col
 
 ## Requirements and installation
 
-Use the .NET 10 SDK or later, a `net10.0` or later target, and C# 14 or later. The NuGet package includes the source generator.
+Use the .NET 11 SDK or later, a `net11.0` or later target, and C# 14 or later. The NuGet package includes the source generator, which needs the compiler of the .NET 11 SDK; Visual Studio users need Visual Studio 2026 version 18.12 or later.
 
 ```shell
 dotnet add package ValueLink
@@ -136,7 +136,7 @@ public partial class IndexedItem
 
 Enumeration takes O(n) for ordinary lists and trees. Hash chains may scan unused backing slots; sliding chains may scan empty window positions. Constructing an enumerator is not the same cost as traversing the collection.
 
-Ordered and unordered chains provide `FindFirst`, `ContainsKey`, `TryGetValue`, `Keys`, `Objects`, and `KeyObjectPairs`. Use ordered `Enumerate(key)` or unordered `Enumerate(key)` to enumerate duplicate keys. A missing `FindFirst` result is `null` for class models. Ordered chains also expose `GetLowerBound`, `GetUpperBound`, and inclusive `GetRange`; bounds follow the configured comparison order. Links on linked and ordered chains allow neighbor navigation.
+Ordered and unordered chains provide `FindFirst`, `ContainsKey`, `TryGetValue`, `Keys`, `Objects`, and `KeyObjectPairs`. Use ordered `Enumerate(key)` or unordered `Enumerate(key)` to enumerate duplicate keys. `Enumerate(key)`, `Keys`, and `Objects` return struct enumerables, so a direct `foreach` over them does not allocate. A missing `FindFirst` result is `null` for class models. Ordered chains also expose `GetLowerBound`, `GetUpperBound`, and inclusive `GetRange`; bounds follow the configured comparison order. Links on linked and ordered chains allow neighbor navigation.
 
 ### Sliding windows
 
@@ -208,7 +208,7 @@ Apply `[ValueLinkGeneratorOption]` to a class to set `GenerateToFile` or `Custom
 
 Use `AutoNotify = true` with `GenerateValue = true` to generate `INotifyPropertyChanged` support. If the model already provides the event, the generator uses it. `PropertyChangedEventName` selects a custom event name. `EqualityComparer<T>.Default` suppresses redundant setter updates and notifications, including repeated floating-point NaN assignments. Generated linked setters cache one immutable `PropertyChangedEventArgs` per property and closed model type. The general-purpose `SetProperty` helper accepts dynamic names and creates arguments when it raises an event.
 
-`ObservableChain<T>` separately implements `INotifyCollectionChanged` and `INotifyPropertyChanged` for collection changes. Its notifications run on the calling thread; UI applications must perform mutations on the appropriate thread. It identifies reference-type objects by identity, so distinct equal-valued records can coexist.
+`ObservableChain<T>` separately implements `INotifyCollectionChanged` and `INotifyPropertyChanged` for collection changes. The chain is the sender of both events. Its notifications run on the calling thread, which for a RepeatableRead commit still holds the owner's lock; UI applications must perform mutations on the appropriate thread. It identifies reference-type objects by identity, so distinct equal-valued records can coexist.
 
 For a link named `Age`, the generator recognizes these optional instance methods:
 
@@ -257,7 +257,7 @@ Initialize ordinary properties before adding objects; use generated setters for 
 
 ValueLink generates static Tinyhand formatter registrations for owners, including closed generic models, private nested models, and unions. It does not construct owner formatters through runtime reflection. The library enables .NET trimming and AOT analyzers with `IsAotCompatible`.
 
-ValueLink references the published **Tinyhand 0.144.1** package, which includes the static registration fixes for unresolved and anonymous types. Restore and build normally; see [NativeAOT setup and limitations](doc/NativeAOT.md).
+ValueLink references the published **Tinyhand 0.149.0** package, which includes the static registration fixes for unresolved and anonymous types. Restore and build normally.
 
 On a host with the [NativeAOT prerequisites](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/), publish and run the smoke test:
 
@@ -403,7 +403,7 @@ dotnet run --project Benchmark/Benchmark.csproj -c Release -- --filter "*Allocat
 
 Use Release builds and compare both timings and allocations. Results depend on runtime, hardware, collection size, key distribution, and enabled features.
 
-Ordered, unordered, and sliding `ICollection.CopyTo` operations use struct enumerators without boxing. Concrete chain enumeration also avoids boxing where the chain exposes a struct enumerator; enumerating through an interface may allocate. Pooled `ClearAll` snapshots and notification caches remove repeated temporary allocations after warm-up. Pool misses, collection growth, ordered/linked nodes, observable collection events, and record edits can still allocate. These optimizations do not make every operation allocation-free. See the [measured comparison](doc/Performance.md) for the benchmark conditions and results.
+Ordered, unordered, and sliding `ICollection.CopyTo` operations use struct enumerators without boxing. Concrete chain enumeration also avoids boxing where the chain exposes a struct enumerator; enumerating through an interface may allocate. Pooled `ClearAll` snapshots and notification caches remove repeated temporary allocations after warm-up. Observable chains create collection event arguments only while the event has subscribers, and list chains allocate their storage when the first object is added. Pool misses, collection growth, ordered/linked nodes, delivered collection events, and record edits can still allocate. These optimizations do not make every operation allocation-free.
 
 ## Build and tests
 

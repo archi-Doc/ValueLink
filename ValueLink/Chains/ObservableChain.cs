@@ -3,10 +3,9 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
-using Arc.Collections;
+using System.Runtime.InteropServices;
 
 #pragma warning disable SA1124 // Do not use regions
 #pragma warning disable SA1300 // Element should begin with upper-case letter
@@ -18,7 +17,8 @@ namespace ValueLink;
 /// </summary>
 /// <typeparam name="T">The type of elements in the list.</typeparam>
 /// <remarks>
-/// Reference-type objects are matched by identity. This chain does not marshal notifications to a UI thread or provide synchronization.
+/// Reference-type objects are matched by identity. Notifications are raised with this chain as the sender.<br/>
+/// This chain does not marshal notifications to a UI thread or provide synchronization.
 /// </remarks>
 public class ObservableChain<T> : IReadOnlyCollection<T>, ICollection, INotifyCollectionChanged, INotifyPropertyChanged
 {
@@ -47,7 +47,6 @@ public class ObservableChain<T> : IReadOnlyCollection<T>, ICollection, INotifyCo
         this.goshujin = goshujin;
         this.objectToGoshujin = objectToGoshujin;
         this.objectToLink = objectToLink;
-        this.chain = new(objectToLink);
     }
 
     /// <summary>
@@ -55,22 +54,31 @@ public class ObservableChain<T> : IReadOnlyCollection<T>, ICollection, INotifyCo
     /// </summary>
     public int Count => this.chain.Count;
 
+    private static readonly PropertyChangedEventArgs CountChanged = new(nameof(Count));
+    private static readonly PropertyChangedEventArgs IndexerChanged = new("Item[]");
+    private static readonly NotifyCollectionChangedEventArgs ResetChanged = new(NotifyCollectionChangedAction.Reset);
+
     private readonly IGoshujin goshujin;
     private readonly ObjectToGoshujinDelegate objectToGoshujin;
     private readonly ObjectToLinkDelegate objectToLink;
-    private readonly LinkedObservableCollection chain;
+    private readonly List<T> chain = new();
+    private int notificationDepth; // The number of CollectionChanged notifications in progress.
 
     event NotifyCollectionChangedEventHandler? INotifyCollectionChanged.CollectionChanged
     {
-        add => this.chain.CollectionChanged += value;
-        remove => this.chain.CollectionChanged -= value;
+        add => this.CollectionChanged += value;
+        remove => this.CollectionChanged -= value;
     }
 
     event PropertyChangedEventHandler? INotifyPropertyChanged.PropertyChanged
     {
-        add => ((INotifyPropertyChanged)this.chain).PropertyChanged += value;
-        remove => ((INotifyPropertyChanged)this.chain).PropertyChanged -= value;
+        add => this.PropertyChanged += value;
+        remove => this.PropertyChanged -= value;
     }
+
+    private event NotifyCollectionChangedEventHandler? CollectionChanged;
+
+    private event PropertyChangedEventHandler? PropertyChanged;
 
     /// <summary>
     /// Tracks an object's membership in an observable chain.
@@ -115,13 +123,7 @@ public class ObservableChain<T> : IReadOnlyCollection<T>, ICollection, INotifyCo
             throw new UnmatchedGoshujinException();
         }
 
-        ref Link link = ref this.objectToLink(obj);
-        if (link.IsLinked)
-        {
-            this.chain.RemoveAt(this.IndexOf(obj));
-        }
-
-        this.chain.Add(obj);
+        this.AddCore(obj, ref this.objectToLink(obj));
     }
 
     /// <summary>
@@ -139,18 +141,27 @@ public class ObservableChain<T> : IReadOnlyCollection<T>, ICollection, INotifyCo
             throw new UnmatchedGoshujinException();
         }
 
-        if (link.IsLinked)
-        {
-            this.chain.RemoveAt(this.IndexOfInstance(obj), ref link);
-        }
-
-        this.chain.Add(obj, ref link);
+        this.AddCore(obj, ref link);
     }
 
     /// <summary>
     /// Unlinks all objects from this chain while preserving their owner references.
     /// </summary>
-    public void Clear() => this.chain.Clear();
+    public void Clear()
+    {
+        this.CheckReentrancy();
+        foreach (var x in CollectionsMarshal.AsSpan(this.chain))
+        {
+            this.objectToLink(x).IsLinked = false;
+        }
+
+        this.chain.Clear();
+        this.NotifyCountChanged();
+        if (this.CollectionChanged is not null)
+        {
+            this.NotifyCollectionChanged(ResetChanged);
+        }
+    }
 
     /// <summary>
     /// Determines whether an element is in the list.
@@ -217,11 +228,33 @@ public class ObservableChain<T> : IReadOnlyCollection<T>, ICollection, INotifyCo
         var index = this.IndexOfInstance(obj);
         if (index >= 0)
         {
-            this.chain.RemoveAt(index, ref link);
+            this.RemoveCore(index, ref link);
             return true;
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Replaces the instance stored in an existing link without changing ownership, and raises a replacement notification in O(n) time.
+    /// </summary>
+    /// <remarks>
+    /// For generated copy-on-write updates. The replacement must have the correct owner; this method transfers only this chain's link.
+    /// </remarks>
+    /// <param name="previousInstance">The instance currently stored in the chain.</param>
+    /// <param name="newInstance">The replacement instance with the required owner and link state.</param>
+    public void UnsafeReplaceInstance(T previousInstance, T newInstance)
+    {
+        if (this.objectToGoshujin(previousInstance) != this.goshujin)
+        {// Check Goshujin
+            throw new UnmatchedGoshujinException();
+        }
+
+        var index = this.IndexOf(previousInstance);
+        if (index >= 0)
+        {
+            this.ReplaceCore(index, newInstance, ref this.objectToLink(newInstance));
+        }
     }
 
     #endregion
@@ -266,7 +299,7 @@ public class ObservableChain<T> : IReadOnlyCollection<T>, ICollection, INotifyCo
 
                 if (current >= 0)
                 {// Vacate the slot the new object currently occupies.
-                    this.chain.RemoveAt(current);
+                    this.RemoveCore(current, ref newLink);
                     if (current < index)
                     {// The removal shifted every later element down by one.
                         index--;
@@ -274,7 +307,7 @@ public class ObservableChain<T> : IReadOnlyCollection<T>, ICollection, INotifyCo
                 }
             }
 
-            this.chain[index] = value;
+            this.ReplaceCore(index, value, ref newLink);
         }
     }
 
@@ -313,14 +346,14 @@ public class ObservableChain<T> : IReadOnlyCollection<T>, ICollection, INotifyCo
         ref Link link = ref this.objectToLink(obj);
         if (link.IsLinked)
         {
-            this.chain.RemoveAt(this.IndexOf(obj));
+            this.RemoveCore(this.IndexOfInstance(obj), ref link);
             if (index > this.chain.Count)
             {
                 index = this.chain.Count;
             }
         }
 
-        this.chain.Insert(index, obj);
+        this.InsertCore(index, obj, ref link);
     }
 
     /// <summary>
@@ -328,7 +361,7 @@ public class ObservableChain<T> : IReadOnlyCollection<T>, ICollection, INotifyCo
     /// <br/>O(n) operation.
     /// </summary>
     /// <param name="index">The zero-based index of the element to remove.</param>
-    public void RemoveAt(int index) => this.chain.RemoveAt(index);
+    public void RemoveAt(int index) => this.RemoveCore(index, ref this.objectToLink(this.chain[index]));
 
     /// <summary>
     /// Moves the object at the specified index to a new location in the collection.
@@ -347,7 +380,24 @@ public class ObservableChain<T> : IReadOnlyCollection<T>, ICollection, INotifyCo
             throw new ArgumentOutOfRangeException(nameof(newIndex));
         }
 
-        this.chain.Move(oldIndex, newIndex);
+        this.CheckReentrancy();
+        var span = CollectionsMarshal.AsSpan(this.chain);
+        var obj = span[oldIndex];
+        if (oldIndex < newIndex)
+        {// Shift only the objects between the two positions.
+            span.Slice(oldIndex + 1, newIndex - oldIndex).CopyTo(span.Slice(oldIndex));
+        }
+        else
+        {
+            span.Slice(newIndex, oldIndex - newIndex).CopyTo(span.Slice(newIndex + 1));
+        }
+
+        this.chain[newIndex] = obj; // Unlike a write through the span, the indexer invalidates outstanding enumerators.
+        this.PropertyChanged?.Invoke(this, IndexerChanged);
+        if (this.CollectionChanged is not null)
+        {
+            this.NotifyCollectionChanged(new(NotifyCollectionChangedAction.Move, obj, newIndex, oldIndex));
+        }
     }
 
     #endregion
@@ -358,7 +408,7 @@ public class ObservableChain<T> : IReadOnlyCollection<T>, ICollection, INotifyCo
     /// Returns an enumerator over the objects in this chain.
     /// </summary>
     /// <returns>An enumerator over linked objects in chain order.</returns>
-    public IEnumerator<T> GetEnumerator() => this.chain.GetEnumerator();
+    public List<T>.Enumerator GetEnumerator() => this.chain.GetEnumerator();
 
     /// <summary>
     /// Returns an enumerator over the objects in this chain.
@@ -381,9 +431,10 @@ public class ObservableChain<T> : IReadOnlyCollection<T>, ICollection, INotifyCo
             return this.chain.IndexOf(obj);
         }
 
-        for (var i = 0; i < this.chain.Count; i++)
+        var span = CollectionsMarshal.AsSpan(this.chain);
+        for (var i = 0; i < span.Length; i++)
         {
-            if (ReferenceEquals(this.chain[i], obj))
+            if (ReferenceEquals(span[i], obj))
             {
                 return i;
             }
@@ -394,64 +445,81 @@ public class ObservableChain<T> : IReadOnlyCollection<T>, ICollection, INotifyCo
 
     // Update links after the storage mutation and before either notification. A subscriber
     // may inspect the links or throw; neither case may leave the chain inconsistent.
-    private sealed class LinkedObservableCollection(ObjectToLinkDelegate objectToLink) : ObservableCollection<T>
+    private void AddCore(T obj, ref Link link)
     {
-        private static readonly PropertyChangedEventArgs CountChanged = new(nameof(Count));
-        private static readonly PropertyChangedEventArgs IndexerChanged = new("Item[]");
-        private static readonly NotifyCollectionChangedEventArgs ResetChanged = new(NotifyCollectionChangedAction.Reset);
-
-        public void Add(T item, ref Link link) => this.InsertItem(this.Count, item, ref link);
-
-        public void RemoveAt(int index, ref Link link) => this.RemoveItem(index, ref link);
-
-        protected override void InsertItem(int index, T item) => this.InsertItem(index, item, ref objectToLink(item));
-
-        protected override void RemoveItem(int index) => this.RemoveItem(index, ref objectToLink(this.Items[index]));
-
-        protected override void SetItem(int index, T item)
+        if (link.IsLinked)
         {
-            this.CheckReentrancy();
-            var previous = this.Items[index];
-            this.Items[index] = item;
-            objectToLink(previous).IsLinked = false;
-            objectToLink(item).IsLinked = true;
-            this.OnPropertyChanged(IndexerChanged);
-            this.OnCollectionChanged(new(NotifyCollectionChangedAction.Replace, item, previous, index));
+            this.RemoveCore(this.IndexOfInstance(obj), ref link);
         }
 
-        protected override void ClearItems()
-        {
-            this.CheckReentrancy();
-            for (var i = 0; i < this.Items.Count; i++)
-            {
-                objectToLink(this.Items[i]).IsLinked = false;
-            }
+        this.InsertCore(this.chain.Count, obj, ref link);
+    }
 
-            this.Items.Clear();
-            this.OnPropertyChanged(CountChanged);
-            this.OnPropertyChanged(IndexerChanged);
-            this.OnCollectionChanged(ResetChanged);
+    private void InsertCore(int index, T obj, ref Link link)
+    {
+        this.CheckReentrancy();
+        this.chain.Insert(index, obj);
+        link.IsLinked = true;
+        this.NotifyCountChanged();
+        if (this.CollectionChanged is not null)
+        {// Event arguments are allocated only for subscribers.
+            this.NotifyCollectionChanged(new(NotifyCollectionChangedAction.Add, obj, index));
         }
+    }
 
-        private void InsertItem(int index, T item, ref Link link)
+    private void ReplaceCore(int index, T obj, ref Link link)
+    {
+        this.CheckReentrancy();
+        var previous = this.chain[index];
+        this.chain[index] = obj;
+        this.objectToLink(previous).IsLinked = false;
+        link.IsLinked = true;
+        this.PropertyChanged?.Invoke(this, IndexerChanged);
+        if (this.CollectionChanged is not null)
         {
-            this.CheckReentrancy();
-            this.Items.Insert(index, item);
-            link.IsLinked = true;
-            this.OnPropertyChanged(CountChanged);
-            this.OnPropertyChanged(IndexerChanged);
-            this.OnCollectionChanged(new(NotifyCollectionChangedAction.Add, item, index));
+            this.NotifyCollectionChanged(new(NotifyCollectionChangedAction.Replace, obj, previous, index));
         }
+    }
 
-        private void RemoveItem(int index, ref Link link)
+    private void RemoveCore(int index, ref Link link)
+    {
+        this.CheckReentrancy();
+        var obj = this.chain[index];
+        this.chain.RemoveAt(index);
+        link.IsLinked = false;
+        this.NotifyCountChanged();
+        if (this.CollectionChanged is not null)
         {
-            this.CheckReentrancy();
-            var item = this.Items[index];
-            this.Items.RemoveAt(index);
-            link.IsLinked = false;
-            this.OnPropertyChanged(CountChanged);
-            this.OnPropertyChanged(IndexerChanged);
-            this.OnCollectionChanged(new(NotifyCollectionChangedAction.Remove, item, index));
+            this.NotifyCollectionChanged(new(NotifyCollectionChangedAction.Remove, obj, index));
+        }
+    }
+
+    private void NotifyCountChanged()
+    {
+        this.PropertyChanged?.Invoke(this, CountChanged);
+        this.PropertyChanged?.Invoke(this, IndexerChanged);
+    }
+
+    private void NotifyCollectionChanged(NotifyCollectionChangedEventArgs e)
+    {
+        this.notificationDepth++;
+        try
+        {
+            this.CollectionChanged?.Invoke(this, e);
+        }
+        finally
+        {
+            this.notificationDepth--;
+        }
+    }
+
+    private void CheckReentrancy()
+    {
+        // As with ObservableCollection<T>, a sole subscriber may change the chain while it is being notified;
+        // with several, the change would invalidate the event arguments that the remaining ones receive.
+        if (this.notificationDepth > 0 && this.CollectionChanged is { HasSingleTarget: false })
+        {
+            throw new InvalidOperationException("Cannot change ObservableChain during a CollectionChanged event.");
         }
     }
 }

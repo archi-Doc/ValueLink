@@ -57,12 +57,12 @@ public class StackListChain<T> : IReadOnlyCollection<T>, ICollection
     /// <returns>The object at the top of the stack.</returns>
     public T Peek()
     {
-        if (this.chain.Last == null)
+        if (this.chain.Last is not { } node)
         {
             throw new InvalidOperationException("Stack empty.");
         }
 
-        return this.chain.Last.Value;
+        return node.Value;
     }
 
     /// <summary>
@@ -72,13 +72,13 @@ public class StackListChain<T> : IReadOnlyCollection<T>, ICollection
     /// <returns>true if there is an object at the top of the <see cref="StackListChain{T}"/>; false if the <see cref="StackListChain{T}"/> is empty.</returns>
     public bool TryPeek([MaybeNullWhen(false)] out T result)
     {
-        if (this.chain.Last == null)
+        if (this.chain.Last is not { } node)
         {
-            result = default(T);
+            result = default;
             return false;
         }
 
-        result = this.chain.Last.Value;
+        result = node.Value;
         return true;
     }
 
@@ -88,12 +88,12 @@ public class StackListChain<T> : IReadOnlyCollection<T>, ICollection
     /// <returns>The object removed from the top of the <see cref="StackListChain{T}"/>.</returns>
     public T Pop()
     {
-        if (this.chain.Last == null)
+        if (this.chain.Last is not { } node)
         {
             throw new InvalidOperationException("Stack empty.");
         }
 
-        var t = this.chain.Last.Value;
+        var t = node.Value;
         ref Link link = ref this.objectToLink(t);
         if (link.Node != null)
         {
@@ -111,13 +111,13 @@ public class StackListChain<T> : IReadOnlyCollection<T>, ICollection
     /// <returns>true if there is an object at the top of the <see cref="StackListChain{T}"/>; false if the <see cref="StackListChain{T}"/> is empty.</returns>
     public bool TryPop([MaybeNullWhen(false)] out T result)
     {
-        if (this.chain.Last == null)
+        if (this.chain.Last is not { } node)
         {
-            result = default(T);
+            result = default;
             return false;
         }
 
-        result = this.chain.Last.Value;
+        result = node.Value;
         ref Link link = ref this.objectToLink(result);
         if (link.Node != null)
         {
@@ -287,9 +287,9 @@ public class StackListChain<T> : IReadOnlyCollection<T>, ICollection
         /// <summary>
         /// Gets the previous object.
         /// </summary>
-        public T? Previous => this.Node == null || this.Node.Previous == null ? default(T) : this.Node.Previous.Value;
+        public T? Previous => this.Node?.Previous is { } node ? node.Value : default;
 
-        public T? Next => this.Node == null || this.Node.Next == null ? default(T) : this.Node.Next.Value;
+        public T? Next => this.Node?.Next is { } node ? node.Value : default;
 
         internal UnorderedLinkedList<T>.Node? Node { get; set; }
     }
@@ -306,12 +306,12 @@ public class StackListChain<T> : IReadOnlyCollection<T>, ICollection
     /// </summary>
     public void Clear()
     {
-        while (this.chain.Last is { } node)
+        for (var node = this.chain.First; node is not null; node = node.Next)
         {
-            ref Link link = ref this.objectToLink(node.Value);
-            this.chain.Remove(node);
-            link.Node = null;
+            this.objectToLink(node.Value).Node = null;
         }
+
+        this.chain.Clear();
     }
 
     void ICollection.CopyTo(Array array, int index) => ((ICollection)this.chain).CopyTo(array, index);

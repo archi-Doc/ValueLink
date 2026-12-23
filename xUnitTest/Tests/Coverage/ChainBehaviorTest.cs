@@ -121,8 +121,14 @@ public class ChainBehaviorTest
         Assert.Equal(owner.OrderedChain.Keys, owner.OrderedChain.KeyObjectPairs.Select(x => x.Key));
         Assert.Equal(owner.HashChain, owner.HashChain.Objects);
         Assert.Equal(owner.HashChain.Keys, owner.HashChain.KeyObjectPairs.Select(x => x.Key));
+        Assert.True(owner.HashChain.ContainsKey(9));
+        Assert.False(owner.HashChain.ContainsKey(4));
+        var (nodes, endIndex) = owner.HashChain.UnsafeGetNodes();
+        Assert.InRange(endIndex, owner.HashChain.Count, nodes.Length);
         Assert.True(owner.HashChain.TryGetValue(5, out var found));
         Assert.Same(items[0], found);
+        Assert.Null(owner.HashChain[0]);
+        Assert.Null(owner.OrderedChain[0]);
         Assert.False(owner.OrderedChain.TryGetValue(0, out found));
         Assert.Null(found);
 
@@ -220,6 +226,8 @@ public class ChainBehaviorTest
         Assert.True(chain.TrySet(start + 2, items[5]));
         Assert.False(items[2].SlidingLink.IsLinked);
         Assert.False(chain.TrySet(start - 1, items[2]));
+        Assert.False(chain.TrySet(start + 2, items[4])); // Already linked at another position.
+        Assert.Same(items[5], chain.GetOrDefault(start + 2));
         Assert.True(chain.Resize(8));
         Assert.Same(items[4], chain.GetOrDefault(start + 1));
         Assert.Equal(start + 1, items[4].SlidingLink.Position);
@@ -229,6 +237,111 @@ public class ChainBehaviorTest
         Assert.Same(items[4], chain.First);
         Assert.True(chain.Add(items[2], ref items[2].SlidingLink));
         Assert.Equal(4, chain.Count);
+    }
+
+    [Fact]
+    public void ReadingTheFirstSlidingObjectDoesNotMoveTheWindow()
+    {
+        var owner = new ChainItem.GoshujinClass();
+        var items = Enumerable.Range(0, 2).Select(x => new ChainItem(x) { Goshujin = owner }).ToArray();
+        var chain = owner.SlidingChain;
+        Assert.Null(chain.First);
+        Assert.True(chain.Resize(4));
+        Assert.Null(chain.First);
+        var start = chain.StartPosition;
+        Assert.True(chain.TrySet(start + 2, items[1]));
+        using (var enumerator = ((IEnumerable<ChainItem>)chain).GetEnumerator())
+        {
+            Assert.Same(items[1], chain.First);
+            Assert.Equal(start, chain.StartPosition);
+            Assert.True(enumerator.MoveNext());
+            Assert.Same(items[1], enumerator.Current);
+        }
+
+        Assert.True(chain.TrySet(start, items[0])); // The position before the first object is still available.
+        Assert.Same(items[0], chain.First);
+        Assert.Equal(items, chain);
+        Assert.Same(items[1], chain.Find(items[1]));
+        Assert.True(chain.Remove(items[1]));
+        Assert.Null(chain.Find(items[1]));
+    }
+
+    [Fact]
+    public void ListEnumeratorsCanBeResetAndCopiesUseTheRequestedOffset()
+    {
+        var owner = ChainContractTest.NewOwner();
+        var items = Enumerable.Range(0, 3).Select(x => new ChainItem(x) { Goshujin = owner }).ToArray();
+        var destination = new ChainItem[3];
+        owner.ListChain.CopyTo(destination);
+        Assert.Equal(items, destination);
+        System.Collections.IEnumerator enumerator = owner.ListChain.GetEnumerator();
+        for (var pass = 0; pass < 2; pass++)
+        {
+            foreach (var item in items)
+            {
+                Assert.True(enumerator.MoveNext());
+                Assert.Same(item, enumerator.Current);
+            }
+
+            Assert.False(enumerator.MoveNext());
+            enumerator.Reset();
+        }
+    }
+
+    [Theory]
+    [InlineData(ChainType.Ordered)]
+    [InlineData(ChainType.ReverseOrdered)]
+    [InlineData(ChainType.LinkedList)]
+    [InlineData(ChainType.QueueList)]
+    [InlineData(ChainType.StackList)]
+    public void LinksWalkTheChainInBothDirections(ChainType kind)
+    {
+        var owner = ChainContractTest.NewOwner();
+        var items = new[] { 5, 1, 3, 3, 9, 1 }.Select(x => new ChainItem(x) { Goshujin = owner }).ToArray();
+        IEnumerable<ChainItem> chain = kind switch
+        {
+            ChainType.Ordered => owner.OrderedChain,
+            ChainType.ReverseOrdered => owner.ReverseChain,
+            ChainType.LinkedList => owner.LinkedChain,
+            ChainType.QueueList => owner.QueueChain,
+            _ => owner.StackChain,
+        };
+        var expected = chain.ToArray();
+        Assert.Equal(items.Length, expected.Length);
+        for (var i = 0; i < expected.Length; i++)
+        {
+            Assert.Same(i == 0 ? null : expected[i - 1], Neighbor(expected[i], false));
+            Assert.Same(i == expected.Length - 1 ? null : expected[i + 1], Neighbor(expected[i], true));
+        }
+
+        var unlinked = new ChainItem(3);
+        Assert.Null(Neighbor(unlinked, false));
+        Assert.Null(Neighbor(unlinked, true));
+        if (kind == ChainType.Ordered)
+        {
+            Assert.Same(expected[0], owner.OrderedChain.First);
+            Assert.Same(expected[^1], owner.OrderedChain.Last);
+            owner.OrderedChain.Clear();
+            Assert.Null(owner.OrderedChain.First);
+            Assert.Null(owner.OrderedChain.Last);
+        }
+        else if (kind == ChainType.LinkedList)
+        {
+            Assert.Same(expected[0], owner.LinkedChain.First);
+            Assert.Same(expected[^1], owner.LinkedChain.Last);
+            owner.LinkedChain.Clear();
+            Assert.Null(owner.LinkedChain.First);
+            Assert.Null(owner.LinkedChain.Last);
+        }
+
+        ChainItem? Neighbor(ChainItem x, bool next) => kind switch
+        {
+            ChainType.Ordered => next ? x.OrderedLink.Next : x.OrderedLink.Previous,
+            ChainType.ReverseOrdered => next ? x.ReverseLink.Next : x.ReverseLink.Previous,
+            ChainType.LinkedList => next ? x.LinkedLink.Next : x.LinkedLink.Previous,
+            ChainType.QueueList => next ? x.QueueLink.Next : x.QueueLink.Previous,
+            _ => next ? x.StackLink.Next : x.StackLink.Previous,
+        };
     }
 
     [Fact]

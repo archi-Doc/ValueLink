@@ -77,6 +77,54 @@ public class ChainContractTest
 
     [Theory]
     [MemberData(nameof(Chains))]
+    public void RelinkingKeepsMembershipAndRemovingTwiceFails(ChainType kind)
+    {
+        var owner = NewOwner();
+        var items = Enumerable.Range(0, 3).Select(x => new ChainItem(x) { Goshujin = owner }).ToArray();
+        foreach (var byRef in new[] { false, true })
+        {
+            foreach (var item in items)
+            {
+                Add(owner, kind, item, byRef);
+                Add(owner, kind, item, byRef);
+            }
+
+            Assert.Equal(items, Chain(owner, kind).OrderBy(x => x.Id));
+            foreach (var item in items)
+            {
+                Assert.True(Remove(owner, kind, item, byRef));
+                Assert.False(Remove(owner, kind, item, byRef));
+            }
+
+            Assert.Empty(Chain(owner, kind));
+        }
+    }
+
+    [Fact]
+    public void ChainSpecificEntryPointsRejectForeignObjects()
+    {
+        var owner = NewOwner();
+        var item = new ChainItem(1) { Goshujin = NewOwner() };
+        Action[] mutations =
+        [
+            () => owner.ListChain.Insert(0, item),
+            () => owner.LinkedChain.AddFirst(item),
+            () => owner.LinkedChain.TryAddFirst(item),
+            () => owner.LinkedChain.TryAddLast(item),
+            () => owner.QueueChain.TryEnqueue(item),
+            () => owner.StackChain.TryPush(item),
+            () => owner.SlidingChain.TrySet(0, item),
+            () => owner.ObservableChain.Insert(0, item),
+        ];
+        Assert.All(mutations, x => Assert.Throws<UnmatchedGoshujinException>(x));
+        Assert.All(Enum.GetValues<ChainType>().Where(x => x != ChainType.None), kind => Assert.Empty(Chain(owner, kind)));
+        Assert.False(owner.OrderedChain.IsReadOnly || owner.ReverseChain.IsReadOnly || owner.HashChain.IsReadOnly);
+        Assert.False(owner.ListChain.IsReadOnly || owner.LinkedChain.IsReadOnly || owner.QueueChain.IsReadOnly);
+        Assert.False(owner.StackChain.IsReadOnly || owner.SlidingChain.IsReadOnly || owner.ObservableChain.IsReadOnly);
+    }
+
+    [Theory]
+    [MemberData(nameof(Chains))]
     public void ForeignOwnerMutationThrowsWithoutChangingEitherChain(ChainType kind)
     {
         var owner = NewOwner();
@@ -113,7 +161,13 @@ public class ChainContractTest
         Remove(owner, kind, items[2], false);
         var enumerable = Chain(owner, kind);
         var expected = enumerable.ToArray();
-        Assert.Equal(expected, ((IEnumerable)enumerable).Cast<ChainItem>());
+        var objects = new List<object?>();
+        foreach (var x in (IEnumerable)enumerable)
+        {// Enumerable.Cast() would use the generic enumerator.
+            objects.Add(x);
+        }
+
+        Assert.Equal(expected, objects);
         var destination = new ChainItem[expected.Length + 2];
         if (kind == ChainType.List)
         {
