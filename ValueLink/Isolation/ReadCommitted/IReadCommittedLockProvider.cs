@@ -5,12 +5,12 @@ using System.Threading;
 namespace ValueLink;
 
 /// <summary>
-/// Exposes the owner lock used by read-committed operations.
+/// Provides the lock of an owner. Generated owners with <see cref="IsolationLevel.ReadCommitted"/> implement it.
 /// </summary>
 public interface IReadCommittedLockProvider
 {
     /// <summary>
-    /// Gets the lock protecting the owner.
+    /// Gets the lock that protects the chains of the owner. It does not lock the data of the objects.
     /// </summary>
     Lock LockObject { get; }
 }

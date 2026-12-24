@@ -11,34 +11,36 @@ using Arc.Collections;
 namespace ValueLink;
 
 /// <summary>
-/// Stores owned objects in a linked first-in, first-out (FIFO) queue.
+/// A chain that keeps the objects of an owner in a queue: first in, first out. <see cref="ChainType.QueueList"/> creates it.
 /// </summary>
-/// <typeparam name="T">Specifies the type of objects in the queue.</typeparam>
+/// <typeparam name="T">The type of the objects.</typeparam>
 /// <remarks>
-/// Enumeration follows dequeue order. The chain does not provide synchronization.
+/// All operations are O(1), including the removal of an object from the middle of the queue. An object that gets an owner is added to the end.<br/>
+/// The methods change only this chain: an object that you take from the queue stays in the other chains and keeps its owner. To remove an object completely, call <c>Remove</c> of the owner.<br/>
+/// Do not change the chain while you enumerate it. The chain is not thread-safe: if the owner has a lock, hold it while you use the chain.
 /// </remarks>
 public class QueueListChain<T> : IReadOnlyCollection<T>, ICollection
 {
     /// <summary>
-    /// Returns the owner of an object.
+    /// Returns the owner of an object. For generated code.
     /// </summary>
-    /// <param name="obj">The object whose link or owner is requested.</param>
-    /// <returns>The object's owner, or null when unowned.</returns>
+    /// <param name="obj">The object.</param>
+    /// <returns>The owner, or <see langword="null"/> if the object has no owner.</returns>
     public delegate IGoshujin? ObjectToGoshujinDelegate(T obj);
 
     /// <summary>
-    /// Returns a reference to an object's link for this chain.
+    /// Returns a reference to the link of an object in this chain. For generated code.
     /// </summary>
-    /// <param name="obj">The object whose link or owner is requested.</param>
-    /// <returns>A reference to the object's link for this chain.</returns>
+    /// <param name="obj">The object.</param>
+    /// <returns>A reference to the link.</returns>
     public delegate ref Link ObjectToLinkDelegate(T obj);
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="QueueListChain{T}"/> class (Doubly linked list).
+    /// Initializes a new instance of the <see cref="QueueListChain{T}"/> class. For generated code: create an owner, which contains its chains, instead.
     /// </summary>
-    /// <param name="goshujin">The instance of Goshujin.</param>
-    /// <param name="objectToGoshujin">A delegate that returns an object's owner.</param>
-    /// <param name="objectToLink">A delegate that returns a reference to this chain's link.</param>
+    /// <param name="goshujin">The owner of the chain.</param>
+    /// <param name="objectToGoshujin">Returns the owner of an object.</param>
+    /// <param name="objectToLink">Returns a reference to the link of an object in this chain.</param>
     public QueueListChain(IGoshujin goshujin, ObjectToGoshujinDelegate objectToGoshujin, ObjectToLinkDelegate objectToLink)
     {
         this.goshujin = goshujin;
@@ -47,14 +49,15 @@ public class QueueListChain<T> : IReadOnlyCollection<T>, ICollection
     }
 
     /// <summary>
-    /// Gets the number of objects currently linked to this chain.
+    /// Gets the number of objects in this chain.
     /// </summary>
     public int Count => this.chain.Count;
 
     /// <summary>
-    /// Returns the object at the beginning of the <see cref="QueueListChain{T}"/> without removing it.
+    /// Returns the object at the beginning of the queue, without removing it.
     /// </summary>
-    /// <returns>The object at the beginning of the queue.</returns>
+    /// <returns>The object at the beginning.</returns>
+    /// <exception cref="InvalidOperationException">The queue is empty.</exception>
     public T Peek()
     {
         if (this.chain.First is not { } node)
@@ -66,10 +69,10 @@ public class QueueListChain<T> : IReadOnlyCollection<T>, ICollection
     }
 
     /// <summary>
-    /// Returns a value that indicates whether there is an object at the beginning of the <see cref="QueueListChain{T}"/>, and if one is present, copies it to the result parameter. The object is not removed from the  <see cref="QueueListChain{T}"/>.
+    /// Gets the object at the beginning of the queue, without removing it.
     /// </summary>
-    /// <param name="result">If present, the object at the beginning of the<see cref="QueueListChain{T}"/>; otherwise, the default value of T.</param>
-    /// <returns>true if there is an object at the beginning of the <see cref="QueueListChain{T}"/>; false if the <see cref="QueueListChain{T}"/> is empty.</returns>
+    /// <param name="result">The object at the beginning, or <see langword="null"/> if the queue is empty.</param>
+    /// <returns><see langword="true"/> if the queue contains an object; <see langword="false"/> if it is empty.</returns>
     public bool TryPeek([MaybeNullWhen(false)] out T result)
     {
         if (this.chain.First is not { } node)
@@ -83,9 +86,10 @@ public class QueueListChain<T> : IReadOnlyCollection<T>, ICollection
     }
 
     /// <summary>
-    /// Removes and returns the object at the beginning of the <see cref="QueueListChain{T}"/>.
+    /// Removes the object at the beginning of the queue and returns it. The object stays in the other chains and keeps its owner.
     /// </summary>
-    /// <returns>The object removed from the beginning of the <see cref="QueueListChain{T}"/>.</returns>
+    /// <returns>The object that was at the beginning.</returns>
+    /// <exception cref="InvalidOperationException">The queue is empty.</exception>
     public T Dequeue()
     {
         if (this.chain.First is not { } node)
@@ -105,10 +109,10 @@ public class QueueListChain<T> : IReadOnlyCollection<T>, ICollection
     }
 
     /// <summary>
-    /// Returns a value that indicates whether there is an object at the beginning of the <see cref="QueueListChain{T}"/>, and if one is present, copies it to the result parameter, and removes it from the <see cref="QueueListChain{T}"/>.
+    /// Removes the object at the beginning of the queue and returns it, unless the queue is empty. The object stays in the other chains and keeps its owner.
     /// </summary>
-    /// <param name="result">If present, the object at the beginning of the <see cref="QueueListChain{T}"/>; otherwise, the default value of T.</param>
-    /// <returns>true if there is an object at the beginning of the <see cref="QueueListChain{T}"/>; false if the <see cref="QueueListChain{T}"/> is empty.</returns>
+    /// <param name="result">The object that was at the beginning, or <see langword="null"/> if the queue is empty.</param>
+    /// <returns><see langword="true"/> if an object was removed; <see langword="false"/> if the queue is empty.</returns>
     public bool TryDequeue([MaybeNullWhen(false)] out T result)
     {
         if (this.chain.First is not { } node)
@@ -129,10 +133,10 @@ public class QueueListChain<T> : IReadOnlyCollection<T>, ICollection
     }
 
     /// <summary>
-    /// Adds an object to the end of the <see cref="QueueListChain{T}"/>.<br/>
-    /// If already present in the queue, move it to the end.
+    /// Adds an object to the end of the queue. If the object is already in the queue, moves it to the end.
     /// </summary>
-    /// <param name="obj">The object to add to the <see cref="QueueListChain{T}"/>. </param>
+    /// <param name="obj">The object to add.</param>
+    /// <exception cref="UnmatchedGoshujinException">The object does not belong to the owner of this chain.</exception>
     public void Enqueue(T obj)
     {
         if (this.objectToGoshujin(obj) != this.goshujin)
@@ -152,11 +156,14 @@ public class QueueListChain<T> : IReadOnlyCollection<T>, ICollection
     }
 
     /// <summary>
-    /// Adds an object to the end of the <see cref="QueueListChain{T}"/>.<br/>
-    /// If already present in the queue, move it to the end.
+    /// Adds an object to the end of the queue with the specified link. If the link is already in the queue, moves it to the end.
     /// </summary>
-    /// <param name="obj">The object to add to the <see cref="QueueListChain{T}"/>. </param>
-    /// <param name="link">The reference to a link that holds node information in the chain.</param>
+    /// <remarks>
+    /// For generated code, and for chains that are shared with <see cref="LinkAttribute.UnsafeTargetChain"/>.
+    /// </remarks>
+    /// <param name="obj">The object to add.</param>
+    /// <param name="link">The link of the object to use.</param>
+    /// <exception cref="UnmatchedGoshujinException">The object does not belong to the owner of this chain.</exception>
     public void Enqueue(T obj, ref Link link)
     {
         if (this.objectToGoshujin(obj) != this.goshujin)
@@ -175,11 +182,11 @@ public class QueueListChain<T> : IReadOnlyCollection<T>, ICollection
     }
 
     /// <summary>
-    /// Adds an object to the end of the <see cref="QueueListChain{T}"/>.<br/>
-    /// If already present in the queue, do not change its position.
+    /// Adds an object to the end of the queue, unless it is already in the queue.
     /// </summary>
-    /// <param name="obj">The object to add to the <see cref="QueueListChain{T}"/>. </param>
-    /// <returns><see langword="true"/> if the object was added; <see langword="false"/> if it was already linked.</returns>
+    /// <param name="obj">The object to add.</param>
+    /// <returns><see langword="true"/> if the object was added; <see langword="false"/> if it was already in the queue and did not move.</returns>
+    /// <exception cref="UnmatchedGoshujinException">The object does not belong to the owner of this chain.</exception>
     public bool TryEnqueue(T obj)
     {
         if (this.objectToGoshujin(obj) != this.goshujin)
@@ -198,10 +205,14 @@ public class QueueListChain<T> : IReadOnlyCollection<T>, ICollection
     }
 
     /// <summary>
-    /// Removes the specified object from the <see cref="QueueListChain{T}"/>.
+    /// Removes an object from the queue. It stays in the other chains and keeps its owner.
     /// </summary>
-    /// <param name="obj">The object to remove from the <see cref="QueueListChain{T}"/>.</param>
-    /// <returns>true if the object is successfully removed.</returns>
+    /// <remarks>
+    /// O(1) operation.
+    /// </remarks>
+    /// <param name="obj">The object to remove.</param>
+    /// <returns><see langword="true"/> if the object was removed; <see langword="false"/> if it was not in the chain.</returns>
+    /// <exception cref="UnmatchedGoshujinException">The object does not belong to the owner of this chain.</exception>
     public bool Remove(T obj)
     {
         if (this.objectToGoshujin(obj) != this.goshujin)
@@ -223,11 +234,15 @@ public class QueueListChain<T> : IReadOnlyCollection<T>, ICollection
     }
 
     /// <summary>
-    /// Removes the specified object from the <see cref="QueueListChain{T}"/>.
+    /// Removes the specified link of an object from the queue.
     /// </summary>
-    /// <param name="obj">The object to remove from the <see cref="QueueListChain{T}"/>.</param>
-    /// <param name="link">The reference to a link that holds node information in the chain.</param>
-    /// <returns>true if the object is successfully removed.</returns>
+    /// <remarks>
+    /// For generated code, and for chains that are shared with <see cref="LinkAttribute.UnsafeTargetChain"/>.
+    /// </remarks>
+    /// <param name="obj">The object to remove.</param>
+    /// <param name="link">The link of the object to use.</param>
+    /// <returns><see langword="true"/> if the link was removed; <see langword="false"/> if it was not in the chain.</returns>
+    /// <exception cref="UnmatchedGoshujinException">The object does not belong to the owner of this chain.</exception>
     public bool Remove(T obj, ref Link link)
     {
         if (this.objectToGoshujin(obj) != this.goshujin)
@@ -248,13 +263,14 @@ public class QueueListChain<T> : IReadOnlyCollection<T>, ICollection
     }
 
     /// <summary>
-    /// Replaces the instance stored in an existing link without changing ownership.
+    /// Replaces an object with another instance at the same place in the chain. For generated code.
     /// </summary>
     /// <remarks>
-    /// For generated copy-on-write updates. The replacement must already carry the correct owner and copied link state.
+    /// The new instance must already have the same owner and a copy of the link. The method does nothing if the previous instance is not in the chain.
     /// </remarks>
-    /// <param name="previousInstance">The instance currently stored in the chain.</param>
-    /// <param name="newInstance">The replacement instance with the required owner and link state.</param>
+    /// <param name="previousInstance">The object to replace.</param>
+    /// <param name="newInstance">The instance that takes its place.</param>
+    /// <exception cref="UnmatchedGoshujinException">The previous instance does not belong to the owner of this chain.</exception>
     public void UnsafeReplaceInstance(T previousInstance, T newInstance)
     {
         if (this.objectToGoshujin(previousInstance) != this.goshujin)
@@ -275,22 +291,25 @@ public class QueueListChain<T> : IReadOnlyCollection<T>, ICollection
     private UnorderedLinkedList<T> chain = new();
 
     /// <summary>
-    /// Tracks an object's queue membership and neighboring objects.
+    /// The position of an object in a <see cref="QueueListChain{T}"/>. Each object has one link for each chain, such as <c>obj.WaitingLink</c>.
     /// </summary>
+    /// <remarks>
+    /// Use it to read the neighbors of the object. Only the methods of the chain change it; do not copy or assign it.
+    /// </remarks>
     public struct Link : ILink<T>
     {
         /// <summary>
-        /// Gets a value indicating whether the object is currently linked to this chain.
+        /// Gets a value indicating whether the object is in the chain.
         /// </summary>
         public bool IsLinked => this.Node != null;
 
         /// <summary>
-        /// Gets the previous object.
+        /// Gets the object that leaves the queue just before this one, or <see langword="null"/> if this is the first object or the object is not in the queue.
         /// </summary>
         public T? Previous => this.Node?.Previous is { } node ? node.Value : default;
 
         /// <summary>
-        /// Gets the next object.
+        /// Gets the object that leaves the queue just after this one, or <see langword="null"/> if this is the last object or the object is not in the queue.
         /// </summary>
         public T? Next => this.Node?.Next is { } node ? node.Value : default;
 
@@ -300,12 +319,12 @@ public class QueueListChain<T> : IReadOnlyCollection<T>, ICollection
     #region ICollection
 
     /// <summary>
-    /// Gets a value indicating whether the collection is read-only.
+    /// Gets a value indicating whether the chain is read-only. Always <see langword="false"/>.
     /// </summary>
     public bool IsReadOnly => false;
 
     /// <summary>
-    /// Unlinks all objects from this chain while preserving their owner references.
+    /// Removes all objects from this chain. They stay in the other chains and keep their owner.
     /// </summary>
     public void Clear()
     {
@@ -326,20 +345,20 @@ public class QueueListChain<T> : IReadOnlyCollection<T>, ICollection
     #endregion
 
     /// <summary>
-    /// Returns an enumerator over the objects in this chain.
+    /// Returns an enumerator for the objects in this chain, from the beginning to the end of the queue.
     /// </summary>
-    /// <returns>An enumerator over linked objects in chain order.</returns>
+    /// <returns>The enumerator. It does not allocate.</returns>
     public UnorderedLinkedList<T>.Enumerator GetEnumerator() => this.chain.GetEnumerator();
 
     /// <summary>
-    /// Returns an enumerator over the objects in this chain.
+    /// Returns an enumerator for the objects in this chain, from the beginning to the end of the queue.
     /// </summary>
-    /// <returns>An enumerator over linked objects in chain order.</returns>
+    /// <returns>The enumerator.</returns>
     IEnumerator<T> IEnumerable<T>.GetEnumerator() => this.chain.GetEnumerator();
 
     /// <summary>
-    /// Returns an enumerator over the objects in this chain.
+    /// Returns an enumerator for the objects in this chain, from the beginning to the end of the queue.
     /// </summary>
-    /// <returns>An enumerator over linked objects in chain order.</returns>
+    /// <returns>The enumerator.</returns>
     System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => this.chain.GetEnumerator();
 }

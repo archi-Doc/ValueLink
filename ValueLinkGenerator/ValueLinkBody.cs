@@ -330,7 +330,7 @@ public class ValueLinkBody : VisceralBody<ValueLinkObject>
             {
                 if (scope is null)
                 {
-                    ssb.AppendLine("/// <summary>Provides generated acquisition helpers for storage-backed linked objects.</summary>");
+                    ssb.AppendLine("/// <summary>Contains extension methods that access an object by its key in an owner that is stored in a <c>CrystalData.StoragePoint</c>.</summary>");
                     scope = ssb.ScopeBrace("public static partial class StoragePointHelper");
                 }
 
@@ -432,10 +432,11 @@ public class ValueLinkBody : VisceralBody<ValueLinkObject>
         ssb.AppendLine();
         using (var scopeValueLink = ssb.ScopeNamespace(ns!))
         {
-            ssb.AppendLine("/// <summary>Registers generated ValueLink serialization support for this assembly.</summary>");
+            ssb.AppendLine("/// <summary>Registers the generated code of this assembly. The runtime does this automatically when it loads the assembly.</summary>");
             using var scopeClass = ssb.ScopeBrace("public static class ValueLinkModule" + assemblyId);
             ssb.AppendLine("private static bool Initialized;");
             ssb.AppendLine();
+            ssb.AppendLine("/// <summary>Registers the generated code. Further calls do nothing.</summary>");
             ssb.AppendLine("[ModuleInitializer]");
 
             using (var scopeMethod = ssb.ScopeBrace("public static void Initialize()"))

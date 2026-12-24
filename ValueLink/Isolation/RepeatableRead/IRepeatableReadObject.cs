@@ -10,38 +10,38 @@ using Arc.Threading;
 namespace ValueLink;
 
 /// <summary>
-/// Provides state and writer-lock operations for generated repeatable-read records.
+/// Contains the operations of a record with <see cref="IsolationLevel.RepeatableRead"/>. The generator implements it; use <c>TryLock</c> and <c>TryLockAsync</c> of the owner or the record instead.
 /// </summary>
-/// <typeparam name="TWriter">The type of writer class.</typeparam>
+/// <typeparam name="TWriter">The type of the generated writer.</typeparam>
 public interface IRepeatableReadObject<TWriter>
     where TWriter : class
 {
     /// <summary>
-    /// Gets the record's creation, publication, or invalidation state.
+    /// Gets the state of this version of the record.
     /// </summary>
     RepeatableReadObjectState State { get; }
 
     /// <summary>
-    /// Gets the lock protecting the record's owner.
+    /// Gets the lock of the owner, or a shared lock if the record has no owner.
     /// </summary>
     Lock GoshujinLockObjectInternal { get; }
 
     /// <summary>
-    /// Gets the semaphore that permits one writer at a time.
+    /// Gets the lock that a writer holds until it is disposed. All versions of a record share it.
     /// </summary>
     SemaphoreLock WriterSemaphoreInternal { get; }
 
     /// <summary>
-    /// Creates a writer after the caller acquires the writer semaphore and any owner reference.
+    /// Creates a writer. The caller must have acquired <see cref="WriterSemaphoreInternal"/>, and a reference to the owner if there is one.
     /// </summary>
-    /// <returns>A writer whose lock must be released by disposal.</returns>
+    /// <returns>The writer, which releases both when it is disposed.</returns>
     TWriter NewWriterInternal();
 
     /// <summary>
-    /// Waits for a writer lock, returning null if the owner or record is invalid.
+    /// Waits without a limit until no other writer edits the record, and returns a writer.
     /// </summary>
-    /// <param name="semaphore">The owner acquisition counter, or null when the caller already owns the required reference.</param>
-    /// <returns>A writer to dispose after use, or null if acquisition is unavailable.</returns>
+    /// <param name="semaphore">The owner to which this method adds a reference, or <see langword="null"/> if the caller already has one or there is no owner.</param>
+    /// <returns>A writer, or <see langword="null"/> if the owner is not valid or the record is not the current version.</returns>
     public TWriter? TryLockInternal(IRepeatableReadSemaphore? semaphore)
     {
         if (semaphore?.LockAndTryAcquireOne() == false)
@@ -70,29 +70,30 @@ public interface IRepeatableReadObject<TWriter>
     }
 
     /// <summary>
-    /// Asynchronously acquires a writer, returning null on timeout or invalid state. Cancellation while waiting propagates to the caller.
+    /// Waits up to <see cref="ValueLinkSettings.LockTimeout"/> until no other writer edits the record, and returns a writer.
     /// </summary>
-    /// <param name="semaphore">The owner acquisition counter, or null when the caller already owns the required reference.</param>
-    /// <returns>A task yielding a disposable writer, or null on timeout or unavailable acquisition.</returns>
+    /// <param name="semaphore">The owner to which this method adds a reference, or <see langword="null"/> if the caller already has one or there is no owner.</param>
+    /// <returns>A writer, or <see langword="null"/> if the wait timed out, the owner is not valid, or the record is not the current version.</returns>
     ValueTask<TWriter?> TryLockInternalAsync(IRepeatableReadSemaphore? semaphore)
         => this.TryLockInternalAsync(semaphore, ValueLinkSettings.LockTimeoutInMilliseconds, default);
 
     /// <summary>
-    /// Asynchronously acquires a writer, returning null on timeout or invalid state. Cancellation while waiting propagates to the caller.
+    /// Waits until no other writer edits the record, and returns a writer.
     /// </summary>
-    /// <param name="semaphore">The owner acquisition counter, or null when the caller already owns the required reference.</param>
-    /// <param name="millisecondsTimeout">The writer-wait timeout in milliseconds, or -1 to wait indefinitely.</param>
-    /// <returns>A task yielding a disposable writer, or null on timeout or unavailable acquisition.</returns>
+    /// <param name="semaphore">The owner to which this method adds a reference, or <see langword="null"/> if the caller already has one or there is no owner.</param>
+    /// <param name="millisecondsTimeout">The maximum time to wait in milliseconds. -1 waits without a limit.</param>
+    /// <returns>A writer, or <see langword="null"/> if the wait timed out, the owner is not valid, or the record is not the current version.</returns>
     ValueTask<TWriter?> TryLockInternalAsync(IRepeatableReadSemaphore? semaphore, int millisecondsTimeout)
         => this.TryLockInternalAsync(semaphore, millisecondsTimeout, default);
 
     /// <summary>
-    /// Asynchronously acquires a writer, returning null on timeout or invalid state. Cancellation while waiting propagates to the caller.
+    /// Waits until no other writer edits the record, and returns a writer.
     /// </summary>
-    /// <param name="semaphore">The owner acquisition counter, or null when the caller already owns the required reference.</param>
-    /// <param name="millisecondsTimeout">The writer-wait timeout in milliseconds, or -1 to wait indefinitely.</param>
-    /// <param name="cancellationToken">The cancellation token to observe while waiting.</param>
-    /// <returns>A task yielding a disposable writer, or null on timeout or unavailable acquisition.</returns>
+    /// <param name="semaphore">The owner to which this method adds a reference, or <see langword="null"/> if the caller already has one or there is no owner.</param>
+    /// <param name="millisecondsTimeout">The maximum time to wait in milliseconds. -1 waits without a limit.</param>
+    /// <param name="cancellationToken">A token that cancels the wait.</param>
+    /// <returns>A writer, or <see langword="null"/> if the wait timed out, the owner is not valid, or the record is not the current version.</returns>
+    /// <exception cref="OperationCanceledException">The wait was canceled.</exception>
     public async ValueTask<TWriter?> TryLockInternalAsync(IRepeatableReadSemaphore? semaphore, int millisecondsTimeout, CancellationToken cancellationToken)
     {
         if (semaphore?.LockAndTryAcquireOne() == false)

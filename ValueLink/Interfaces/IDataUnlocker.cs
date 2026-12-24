@@ -6,37 +6,30 @@ using System.Threading.Tasks;
 namespace ValueLink;
 
 /// <summary>
-/// Defines members for releasing a lock and managing the control state of an associated data resource.
+/// Releases the data of a <see cref="DataScope{TData}"/>. Implement it together with <see cref="IDataLocker{TData}"/>, and pass it to the scope.
 /// </summary>
 public interface IDataUnlocker
 {
     /// <summary>
-    /// Releases the lock on the associated data resource.
+    /// Releases the lock. The scope calls it once, when it is disposed.
     /// </summary>
     void Unlock();
 
     /// <summary>
-    /// Releases the lock and attempts to delete the associated data resource.
+    /// Releases the lock, so that the object can be deleted. <see cref="DataScope{TData}.UnlockAndDelete(DateTime)"/> calls it, and then deletes the object.
     /// </summary>
-    /// <returns>
-    /// <see langword="true" /> if the resource was deleted by this call;
-    /// otherwise, <see langword="false" /> if it had already been deleted.
-    /// </returns>
+    /// <returns><see langword="true"/> if the scope should delete the object; <see langword="false"/> if the object is already deleted.</returns>
     bool UnlockAndDelete();
 
     /// <summary>
-    /// Gets the current control state of the associated data resource.
+    /// Returns the control flags of the data.
     /// </summary>
-    /// <returns>
-    /// The current <see cref="DataControlState" /> value.
-    /// </returns>
+    /// <returns>The flags, or <see cref="DataControlState.None"/> if the adapter does not use them.</returns>
     DataControlState GetControlState();
 
     /// <summary>
-    /// Sets the control state of the associated data resource.
+    /// Sets the control flags of the data. An adapter that does not use them can ignore the call.
     /// </summary>
-    /// <param name="state">
-    /// The <see cref="DataControlState" /> to apply.
-    /// </param>
+    /// <param name="state">The new flags, which replace the old ones.</param>
     void SetControlState(DataControlState state);
 }

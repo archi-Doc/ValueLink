@@ -10,35 +10,39 @@ using Arc.Collections;
 namespace ValueLink;
 
 /// <summary>
-/// Stores owned objects in a bounded circular window with stable logical positions.
+/// A chain that keeps objects of an owner in a window with a limited capacity, and finds them by position. <see cref="ChainType.SlidingList"/> creates it.
 /// </summary>
-/// <typeparam name="T">The type of objects in the list.</typeparam>
+/// <typeparam name="T">The type of the objects.</typeparam>
 /// <remarks>
-/// Call Resize before adding objects. Membership is always manual; Count excludes holes, while UsedSlotCount includes them. The chain does not provide synchronization.
+/// Call <see cref="Resize(int)"/> before you add objects, because the capacity is 0 at first. Objects are never added automatically; call <see cref="Add(T)"/> or <see cref="TrySet(int, T)"/>.<br/>
+/// Each object keeps its position until it leaves the chain. New objects get increasing positions, which start at 0 and return to 0 after <see cref="int.MaxValue"/>.<br/>
+/// Removing the first object slides the window to the next object, which makes space at the end. Removing another object leaves a hole, which still needs space.<br/>
+/// The methods change only this chain: a removed object stays in the other chains and keeps its owner. To remove an object completely, call <c>Remove</c> of the owner.<br/>
+/// Do not change the chain while you enumerate it. The chain is not thread-safe: if the owner has a lock, hold it while you use the chain. Serialization of the owner does not include this chain.
 /// </remarks>
 public class SlidingListChain<T> : IReadOnlyCollection<T>, ICollection
     where T : class
 {
     /// <summary>
-    /// Returns the owner of an object.
+    /// Returns the owner of an object. For generated code.
     /// </summary>
-    /// <param name="obj">The object whose link or owner is requested.</param>
-    /// <returns>The object's owner, or null when unowned.</returns>
+    /// <param name="obj">The object.</param>
+    /// <returns>The owner, or <see langword="null"/> if the object has no owner.</returns>
     public delegate IGoshujin? ObjectToGoshujinDelegate(T obj);
 
     /// <summary>
-    /// Returns a reference to an object's link for this chain.
+    /// Returns a reference to the link of an object in this chain. For generated code.
     /// </summary>
-    /// <param name="obj">The object whose link or owner is requested.</param>
-    /// <returns>A reference to the object's link for this chain.</returns>
+    /// <param name="obj">The object.</param>
+    /// <returns>A reference to the link.</returns>
     public delegate ref Link ObjectToLinkDelegate(T obj);
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="SlidingListChain{T}"/> class (<see cref="SlidingList{T}"/> (Array)).
+    /// Initializes a new instance of the <see cref="SlidingListChain{T}"/> class. For generated code: create an owner, which contains its chains, instead.
     /// </summary>
-    /// <param name="goshujin">The instance of Goshujin.</param>
-    /// <param name="objectToGoshujin">A delegate that returns an object's owner.</param>
-    /// <param name="objectToLink">A delegate that returns a reference to this chain's link.</param>
+    /// <param name="goshujin">The owner of the chain.</param>
+    /// <param name="objectToGoshujin">Returns the owner of an object.</param>
+    /// <param name="objectToLink">Returns a reference to the link of an object in this chain.</param>
     public SlidingListChain(IGoshujin goshujin, ObjectToGoshujinDelegate objectToGoshujin, ObjectToLinkDelegate objectToLink)
     {
         this.goshujin = goshujin;
@@ -47,10 +51,14 @@ public class SlidingListChain<T> : IReadOnlyCollection<T>, ICollection
     }
 
     /// <summary>
-    /// Appends an unlinked object, returning false if the window is full or the object is already linked.
+    /// Adds an object at <see cref="EndPosition"/>.
     /// </summary>
-    /// <param name="obj">The new object that will be added to the list.</param>
-    /// <returns>True if added; false if already linked or the window is full.</returns>
+    /// <remarks>
+    /// O(1) operation.
+    /// </remarks>
+    /// <param name="obj">The object to add.</param>
+    /// <returns><see langword="true"/> if the object was added; <see langword="false"/> if the window is full or already contains the object.</returns>
+    /// <exception cref="UnmatchedGoshujinException">The object does not belong to the owner of this chain.</exception>
     public bool Add(T obj)
     {
         if (this.objectToGoshujin(obj) != this.goshujin)
@@ -71,11 +79,15 @@ public class SlidingListChain<T> : IReadOnlyCollection<T>, ICollection
     }
 
     /// <summary>
-    /// Appends an unlinked object, returning false if the window is full or the object is already linked.
+    /// Adds an object at <see cref="EndPosition"/> with the specified link.
     /// </summary>
-    /// <param name="obj">The new object that will be added to the list.</param>
-    /// <param name="link">The reference to a link that holds node information in the chain.</param>
-    /// <returns>True if added; false if already linked or the window is full.</returns>
+    /// <remarks>
+    /// For generated code, and for chains that are shared with <see cref="LinkAttribute.UnsafeTargetChain"/>.
+    /// </remarks>
+    /// <param name="obj">The object to add.</param>
+    /// <param name="link">The link of the object to use.</param>
+    /// <returns><see langword="true"/> if the object was added; <see langword="false"/> if the window is full or the link is already in it.</returns>
+    /// <exception cref="UnmatchedGoshujinException">The object does not belong to the owner of this chain.</exception>
     public bool Add(T obj, ref Link link)
     {
         if (this.objectToGoshujin(obj) != this.goshujin)
@@ -95,11 +107,16 @@ public class SlidingListChain<T> : IReadOnlyCollection<T>, ICollection
     }
 
     /// <summary>
-    /// Tries to place an unlinked object at a window position, unlinking any object previously stored there.
+    /// Puts an object at the specified position. An object that was at the position leaves this chain.
     /// </summary>
-    /// <param name="position">The position of the object.</param>
-    /// <param name="obj">The new object that will be added to the list.</param>
-    /// <returns>True if placed; false if already linked or outside the capacity window.</returns>
+    /// <remarks>
+    /// The position can be after <see cref="EndPosition"/>; the positions in between become holes.<br/>
+    /// O(1) operation.
+    /// </remarks>
+    /// <param name="position">The position, from <see cref="StartPosition"/> to <see cref="StartPosition"/> + <see cref="Capacity"/> - 1.</param>
+    /// <param name="obj">The object to add.</param>
+    /// <returns><see langword="true"/> if the object was added; <see langword="false"/> if the position is outside the window or the object is already in the chain.</returns>
+    /// <exception cref="UnmatchedGoshujinException">The object does not belong to the owner of this chain.</exception>
     public bool TrySet(int position, T obj)
     {
         if (this.objectToGoshujin(obj) != this.goshujin)
@@ -131,10 +148,14 @@ public class SlidingListChain<T> : IReadOnlyCollection<T>, ICollection
     }
 
     /// <summary>
-    /// Unlinks the object and advances the window past empty positions at its head.
+    /// Removes an object from this chain. The object stays in the other chains and keeps its owner.
     /// </summary>
-    /// <param name="obj">The object that will be removed from the list.</param>
-    /// <returns><see langword="true"/>; The object is successfully removed.</returns>
+    /// <remarks>
+    /// If it was the first object, the window slides to the next object; otherwise, a hole remains.
+    /// </remarks>
+    /// <param name="obj">The object to remove.</param>
+    /// <returns><see langword="true"/> if the object was removed; <see langword="false"/> if it was not in the chain.</returns>
+    /// <exception cref="UnmatchedGoshujinException">The object does not belong to the owner of this chain.</exception>
     public bool Remove(T obj)
     {
         if (this.objectToGoshujin(obj) != this.goshujin)
@@ -156,11 +177,15 @@ public class SlidingListChain<T> : IReadOnlyCollection<T>, ICollection
     }
 
     /// <summary>
-    /// Unlinks the object and advances the window past empty positions at its head.
+    /// Removes the specified link of an object from this chain.
     /// </summary>
-    /// <param name="obj">The object that will be removed from the list.</param>
-    /// <param name="link">The reference to a link that holds node information in the chain.</param>
-    /// <returns><see langword="true"/>; The object is successfully removed.</returns>
+    /// <remarks>
+    /// For generated code, and for chains that are shared with <see cref="LinkAttribute.UnsafeTargetChain"/>.
+    /// </remarks>
+    /// <param name="obj">The object to remove.</param>
+    /// <param name="link">The link of the object to use.</param>
+    /// <returns><see langword="true"/> if the link was removed; <see langword="false"/> if it was not in the chain.</returns>
+    /// <exception cref="UnmatchedGoshujinException">The object does not belong to the owner of this chain.</exception>
     public bool Remove(T obj, ref Link link)
     {
         if (this.objectToGoshujin(obj) != this.goshujin)
@@ -181,13 +206,14 @@ public class SlidingListChain<T> : IReadOnlyCollection<T>, ICollection
     }
 
     /// <summary>
-    /// Replaces the instance stored in an existing link without changing ownership.
+    /// Replaces an object with another instance at the same place in the chain. For generated code.
     /// </summary>
     /// <remarks>
-    /// For generated copy-on-write updates. The replacement must already carry the correct owner and copied link state.
+    /// The new instance must already have the same owner and a copy of the link. The method does nothing if the previous instance is not in the chain.
     /// </remarks>
-    /// <param name="previousInstance">The instance currently stored in the chain.</param>
-    /// <param name="newInstance">The replacement instance with the required owner and link state.</param>
+    /// <param name="previousInstance">The object to replace.</param>
+    /// <param name="newInstance">The instance that takes its place.</param>
+    /// <exception cref="UnmatchedGoshujinException">The previous instance does not belong to the owner of this chain.</exception>
     public void UnsafeReplaceInstance(T previousInstance, T newInstance)
     {
         if (this.objectToGoshujin(previousInstance) != this.goshujin)
@@ -203,48 +229,49 @@ public class SlidingListChain<T> : IReadOnlyCollection<T>, ICollection
     }
 
     /// <summary>
-    /// Gets the maximum number of elements that <see cref="SlidingListChain{T}"/> can hold.
+    /// Gets the number of positions in the window. It is 0 until you call <see cref="Resize(int)"/>.
     /// </summary>
     public int Capacity => this.chain.Capacity;
 
     /// <summary>
-    /// Gets the number of consumed window positions, including holes left by removal.
+    /// Gets the number of positions in use, from <see cref="StartPosition"/> to <see cref="EndPosition"/>, including holes.
     /// </summary>
     public int UsedSlotCount => this.chain.UsedSlotCount;
 
     /// <summary>
-    /// Gets the number of objects currently linked to this chain.
+    /// Gets the number of objects in this chain, without holes.
     /// </summary>
     public int Count => ((IReadOnlyCollection<T>)this.chain).Count;
 
     /// <summary>
-    /// Changes the window capacity while preserving logical positions.
+    /// Changes the capacity of the window. The objects keep their positions.
     /// </summary>
-    /// <param name="capacity">The new size of the <see cref="SlidingListChain{T}"/>.</param>
-    /// <returns>True if resized; false if the new capacity is smaller than UsedSlotCount.</returns>
     /// <remarks>
-    /// Returns false if the capacity is smaller than UsedSlotCount. A negative capacity throws ArgumentOutOfRangeException.
+    /// O(n) operation.
     /// </remarks>
+    /// <param name="capacity">The new number of positions in the window. It must not be smaller than <see cref="UsedSlotCount"/>.</param>
+    /// <returns><see langword="true"/> if the window has the new capacity; <see langword="false"/> if the capacity is too small, and nothing changed.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">The capacity is negative.</exception>
     public bool Resize(int capacity) => this.chain.Resize(capacity);
 
     /// <summary>
-    /// Returns the object at a logical position, or null for a hole or an out-of-window position.
+    /// Returns the object at the specified position.
     /// </summary>
-    /// <param name="position">The position of the object.</param>
-    /// <returns>The object.</returns>
+    /// <remarks>
+    /// O(1) operation.
+    /// </remarks>
+    /// <param name="position">The position.</param>
+    /// <returns>The object, or <see langword="null"/> if the position is a hole or outside the window.</returns>
     public T? GetOrDefault(int position) => this.chain.GetOrDefault(position);
 
     /// <summary>
-    /// Gets a value indicating whether there is space in the <see cref="SlidingListChain{T}"/> and if a new element can be added.
+    /// Gets a value indicating whether the window has space for another object at its end.
     /// </summary>
     public bool CanAdd => this.chain.CanAdd;
 
     /// <summary>
-    /// Gets the first element of the <see cref="SlidingListChain{T}"/>, or a default value if the <see cref="SlidingListChain{T}"/> contains no elements.
+    /// Gets the first object, or <see langword="null"/> if the chain is empty.
     /// </summary>
-    /// <remarks>
-    /// Reading this property never advances the window, even when empty positions precede the first element.
-    /// </remarks>
     public T? First
     {
         get
@@ -255,20 +282,23 @@ public class SlidingListChain<T> : IReadOnlyCollection<T>, ICollection
     }
 
     /// <summary>
-    /// Gets the logical position at the start of the window, even when empty.
+    /// Gets the first position of the window.
     /// </summary>
     public int StartPosition => this.chain.StartPosition;
 
     /// <summary>
-    /// Gets the exclusive logical end position, where the next object would be appended.
+    /// Gets the position after the last position in use. <see cref="Add(T)"/> puts the next object there.
     /// </summary>
     public int EndPosition => this.chain.EndPosition;
 
     /// <summary>
-    /// Finds the first equal object by scanning the window's consumed positions.
+    /// Finds the first object that is equal to the specified object, by <see cref="EqualityComparer{T}.Default"/>.
     /// </summary>
-    /// <param name="obj">The object to locate in the list.</param>
-    /// <returns>The first object equal to <paramref name="obj"/>, if found; otherwise, null.</returns>
+    /// <remarks>
+    /// O(n) operation. To check whether the object itself is in the chain, use <see cref="Link.IsLinked"/> of its link.
+    /// </remarks>
+    /// <param name="obj">The object to compare with.</param>
+    /// <returns>The equal object, or <see langword="null"/> if there is none.</returns>
     public T? Find(T obj)
     {
         var comparer = EqualityComparer<T>.Default;
@@ -289,17 +319,20 @@ public class SlidingListChain<T> : IReadOnlyCollection<T>, ICollection
     private SlidingList<T> chain = new(0);
 
     /// <summary>
-    /// Tracks an object's stable position in a sliding window.
+    /// The position of an object in a <see cref="SlidingListChain{T}"/>. Each object has one link for each chain, such as <c>obj.WindowLink</c>.
     /// </summary>
+    /// <remarks>
+    /// Only the methods of the chain change it; do not copy or assign it.
+    /// </remarks>
     public struct Link : ILink<T>
     {
         /// <summary>
-        /// Gets a value indicating whether the object is currently linked to this chain.
+        /// Gets a value indicating whether the object is in the chain.
         /// </summary>
         public bool IsLinked => this.rawPosition != 0;
 
         /// <summary>
-        /// Gets the logical window position, or -1 when the object is unlinked.
+        /// Gets the position of the object in the window, or -1 if the object is not in the chain.
         /// </summary>
         public int Position
         {
@@ -313,13 +346,16 @@ public class SlidingListChain<T> : IReadOnlyCollection<T>, ICollection
     #region ICollection
 
     /// <summary>
-    /// Gets a value indicating whether the collection is read-only.
+    /// Gets a value indicating whether the chain is read-only. Always <see langword="false"/>.
     /// </summary>
     public bool IsReadOnly => false;
 
     /// <summary>
-    /// Unlinks all objects from this chain while preserving their owner references.
+    /// Removes all objects from this chain. They stay in the other chains and keep their owner.
     /// </summary>
+    /// <remarks>
+    /// The capacity does not change, and the positions continue at <see cref="EndPosition"/>.
+    /// </remarks>
     public void Clear()
     {
         foreach (var x in this.chain)
@@ -340,20 +376,20 @@ public class SlidingListChain<T> : IReadOnlyCollection<T>, ICollection
     #endregion
 
     /// <summary>
-    /// Returns an enumerator over the objects in this chain.
+    /// Returns an enumerator for the objects in this chain, in the order of the positions, without holes.
     /// </summary>
-    /// <returns>An enumerator over linked objects in chain order.</returns>
+    /// <returns>The enumerator. It does not allocate.</returns>
     public SlidingList<T>.Enumerator GetEnumerator() => this.chain.GetEnumerator();
 
     /// <summary>
-    /// Returns an enumerator over the objects in this chain.
+    /// Returns an enumerator for the objects in this chain, in the order of the positions, without holes.
     /// </summary>
-    /// <returns>An enumerator over linked objects in chain order.</returns>
+    /// <returns>The enumerator.</returns>
     IEnumerator<T> IEnumerable<T>.GetEnumerator() => this.chain.GetEnumerator();
 
     /// <summary>
-    /// Returns an enumerator over the objects in this chain.
+    /// Returns an enumerator for the objects in this chain, in the order of the positions, without holes.
     /// </summary>
-    /// <returns>An enumerator over linked objects in chain order.</returns>
+    /// <returns>The enumerator.</returns>
     System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => this.chain.GetEnumerator();
 }

@@ -8,17 +8,29 @@ using Tinyhand;
 namespace ValueLink;
 
 /// <summary>
-/// Holds acquired data and releases its associated lock on disposal.
+/// The result of an attempt to lock data. If the attempt succeeded, the scope contains the data, and keeps it locked until the scope is disposed.
 /// </summary>
-/// <typeparam name="TData">Type of the data instance managed by this scope. Must be a non-nullable type.</typeparam>
+/// <typeparam name="TData">The type of the data.</typeparam>
 /// <remarks>
-/// Dispose only one copy of this mutable struct. Result remains available after the scope releases its lock.
+/// Always dispose the scope, and check <see cref="IsValid"/> before you use <see cref="Data"/>. If it is <see langword="false"/>, <see cref="Result"/> contains the reason.<br/>
+/// This is a mutable struct: do not copy it, because each copy would release the lock again.
 /// </remarks>
+/// <example>
+/// <code>
+/// using (var scope = await owner.TryLock(key, AcquisitionMode.GetOrCreate))
+/// {
+///     if (scope.IsValid)
+///     {
+///         scope.Data.Text = "Hello";
+///     }
+/// }
+/// </code>
+/// </example>
 public record struct DataScope<TData> : IDisposable
     where TData : notnull
 {
     /// <summary>
-    /// Records the acquisition result, which remains available after disposal.
+    /// The result of the attempt. It does not change when the scope is disposed.
     /// </summary>
     public readonly DataScopeResult Result;
     // public readonly bool NewlyCreated; // We considered adding NewlyCreated, but since TryLock does not always succeed, the determination and initialization of NewlyCreated will be handled on the object side rather than in DataScope.
@@ -27,35 +39,35 @@ public record struct DataScope<TData> : IDisposable
     private IStructuralObject? structuralObject;
 
     /// <summary>
-    /// Gets the scoped data, or default after disposal or an unsuccessful acquisition.
+    /// Gets the locked data, or the default value if the scope is not valid.
     /// </summary>
     public readonly TData? Data => this.data;
 
     /// <summary>
-    /// Gets a value indicating whether this scope still owns a lock and contains non-null data.
+    /// Gets a value indicating whether the scope contains locked data. It becomes <see langword="false"/> when the scope is disposed.
     /// </summary>
     [MemberNotNullWhen(true, nameof(Data))]
     public readonly bool IsValid => this.dataUnlocker is not null && this.data is not null;
 
     /// <summary>
-    /// Gets a value indicating whether this is a valid scope for retrieved data.
+    /// Gets a value indicating whether the scope is valid and contains existing data.
     /// </summary>
     [MemberNotNullWhen(true, nameof(Data))]
     public readonly bool IsRetrieved => this.Result == DataScopeResult.Retrieved && this.IsValid;
 
     /// <summary>
-    /// Gets a value indicating whether this is a valid scope for newly created data.
+    /// Gets a value indicating whether the scope is valid and contains new data.
     /// </summary>
     [MemberNotNullWhen(true, nameof(Data))]
     public readonly bool IsCreated => this.Result == DataScopeResult.Created && this.IsValid;
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="DataScope{TData}"/> struct with acquired data and its lock-release adapter.
+    /// Initializes a new instance of the <see cref="DataScope{TData}"/> struct with locked data. For implementations of <see cref="IDataLocker{TData}"/>.
     /// </summary>
-    /// <param name="result">The result indicating whether the data was retrieved, created, or another status.</param>
-    /// <param name="data">The data instance to be scoped and locked.</param>
-    /// <param name="dataUnlocker">The data instance responsible for releasing the lock on the data resource.</param>
-    /// <param name="structuralObject">The structural object associated with the data, used for deletion if needed.</param>
+    /// <param name="result"><see cref="DataScopeResult.Retrieved"/> or <see cref="DataScopeResult.Created"/>.</param>
+    /// <param name="data">The locked data.</param>
+    /// <param name="dataUnlocker">Releases the lock when the scope is disposed.</param>
+    /// <param name="structuralObject">The object that <see cref="UnlockAndDelete(DateTime)"/> deletes, usually the object that contains the data.</param>
     public DataScope(DataScopeResult result, TData data, IDataUnlocker dataUnlocker, IStructuralObject structuralObject)
     {
         this.Result = result;
@@ -65,23 +77,18 @@ public record struct DataScope<TData> : IDisposable
     }
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="DataScope{TData}"/> struct with an acquisition result and no owned lock.
+    /// Initializes a new instance of the <see cref="DataScope{TData}"/> struct without data. For implementations of <see cref="IDataLocker{TData}"/> that could not lock the data.
     /// </summary>
-    /// <param name="result">
-    /// The result of the data lock attempt, indicating the reason for failure or status.
-    /// </param>
+    /// <param name="result">The reason, such as <see cref="DataScopeResult.Timeout"/>.</param>
     public DataScope(DataScopeResult result)
     {
         this.Result = result;
     }
 
     /// <summary>
-    /// Gets the current control state from the data associated with this scope.
+    /// Returns the control flags of the locked data.
     /// </summary>
-    /// <returns>
-    /// The current <see cref="DataControlState"/> when the scope is still linked to an unlocker;
-    /// otherwise <see langword="default"/> if the scope is no longer valid.
-    /// </returns>
+    /// <returns>The flags, or <see cref="DataControlState.None"/> if the scope is not valid.</returns>
     public readonly DataControlState GetControlState()
     {
         if (this.dataUnlocker is { } dataUnlocker)
@@ -93,25 +100,22 @@ public record struct DataScope<TData> : IDisposable
     }
 
     /// <summary>
-    /// Sets the control state on the data associated with this scope.
+    /// Sets the control flags of the locked data. Does nothing if the scope is not valid.
     /// </summary>
-    /// <param name="state">The <see cref="DataControlState"/> value to apply.</param>
-    /// <remarks>
-    /// If the scope has already been disposed or does not contain an unlocker, this call has no effect.
-    /// </remarks>
+    /// <param name="state">The new flags, which replace the old ones.</param>
     public readonly void SetControlState(DataControlState state)
     {
         this.dataUnlocker?.SetControlState(state);
     }
 
     /// <summary>
-    /// Invalidates this scope, releases its lock, and requests structural deletion if the unlocker accepts deletion.
+    /// Releases the lock, and deletes the object that contains the data. The scope is no longer valid.
     /// </summary>
-    /// <param name="forceDeleteAfter">
-    /// The time after which the deletion will be forced even if the object is protected.<br/>
-    /// If <see langword="default"/>, waits indefinitely.
-    /// </param>
-    /// <returns>A <see cref="Task"/> representing the asynchronous delete operation.</returns>
+    /// <remarks>
+    /// Does nothing if the scope is not valid.
+    /// </remarks>
+    /// <param name="forceDeleteAfter">The UTC time after which the object is deleted even if something else locks it. The default value waits without a limit.</param>
+    /// <returns>A task that completes when the object is deleted.</returns>
     public Task UnlockAndDelete(DateTime forceDeleteAfter = default)
     {
         var dataUnlocker = this.dataUnlocker;
@@ -128,7 +132,7 @@ public record struct DataScope<TData> : IDisposable
     }
 
     /// <summary>
-    /// Invalidates this scope and releases its lock. The scope stays invalid if release throws.
+    /// Releases the lock. The scope is no longer valid. Further calls do nothing.
     /// </summary>
     public void Dispose()
     {

@@ -7,57 +7,63 @@ using Tinyhand.IO;
 namespace ValueLink.Integrality;
 
 /// <summary>
-/// Provides a cached content hash for incremental synchronization.
+/// Provides the cached hash of an object or owner for synchronization. Models with <see cref="ValueLinkObjectAttribute.Integrality"/> and their owners implement it explicitly, so cast them to use it.
 /// </summary>
 public interface IIntegralityObject
 {
     /// <summary>
-    /// Invalidates the cached content hash. Generated object implementations also invalidate their owner's hash.
+    /// Resets the cached hash of this object and of its owner.
     /// </summary>
+    /// <remarks>
+    /// Value properties and changes of the owner do this automatically. Call it after any other change of a serialized member: <c>((IIntegralityObject)item).ClearIntegralityHash()</c>.
+    /// </remarks>
     void ClearIntegralityHash();
 
     /// <summary>
-    /// Returns the cached content hash, computing it when needed.
+    /// Returns the hash of the serialized content, which is calculated if it is not cached.
     /// </summary>
-    /// <returns>The 64-bit content hash.</returns>
+    /// <remarks>
+    /// An owner with <see cref="IsolationLevel.Serializable"/> takes its lock.
+    /// </remarks>
+    /// <returns>The hash.</returns>
     ulong GetIntegralityHash();
 }
 
 /// <summary>
-/// Implements the generated owner's incremental synchronization protocol.
+/// Contains the synchronization operations of an owner. The generator implements it; use <see cref="Integrality{TGoshujin, TObject}"/> instead.
 /// </summary>
 public interface IIntegralityGoshujin : IIntegralityObject
 {
     /// <summary>
-    /// Compares a remote key list, applies the removal policy, and writes requests for differing objects.
+    /// Local side: compares the keys and hashes of the source with this owner, removes objects if the engine requires it, and requests the objects that differ.
     /// </summary>
-    /// <param name="engine">The synchronization limits and validation policy.</param>
-    /// <param name="reader">The reader positioned after the incoming packet header.</param>
-    /// <param name="writer">The writer for outgoing object requests.</param>
+    /// <param name="engine">The settings.</param>
+    /// <param name="reader">The keys and hashes of the source.</param>
+    /// <param name="writer">Receives the keys to request.</param>
     void Compare(IIntegralityEngine engine, ref TinyhandReader reader, ref TinyhandWriter writer);
 
     /// <summary>
-    /// Applies object responses and writes requests for objects still missing.
+    /// Local side: adds the received objects to this owner, and requests the objects that are still missing.
     /// </summary>
-    /// <param name="engine">The synchronization limits and validation policy.</param>
-    /// <param name="reader">The reader positioned after the incoming packet header.</param>
-    /// <param name="writer">The writer for outgoing object requests.</param>
-    /// <param name="integratedCount">The running count of accepted objects, updated by this operation.</param>
+    /// <param name="engine">The settings.</param>
+    /// <param name="reader">The objects from the source.</param>
+    /// <param name="writer">Receives the keys to request.</param>
+    /// <param name="integratedCount">The number of objects that were added or replaced, which this method increases.</param>
     void Integrate(IIntegralityEngine engine, ref TinyhandReader reader, ref TinyhandWriter writer, ref int integratedCount);
 
     /// <summary>
-    /// Creates a response packet. The caller owns the returned buffer and must return it after use.
+    /// Source side: creates the response to a request.
     /// </summary>
-    /// <param name="engine">The synchronization limits and validation policy.</param>
-    /// <param name="request">The incoming synchronization request.</param>
-    /// <returns>An owned response buffer to return after use.</returns>
+    /// <param name="engine">The settings.</param>
+    /// <param name="request">The request of the local side.</param>
+    /// <returns>The response. The caller returns its memory to the pool.</returns>
     BytePool.RentedMemory Differentiate(IIntegralityEngine engine, ReadOnlyMemory<byte> request);
 
     /// <summary>
-    /// Validates and adds or replaces a single object, returning the outcome.
+    /// Adds a single object to this owner, or replaces the object with the same unique key.
     /// </summary>
-    /// <param name="engine">The synchronization limits and validation policy.</param>
-    /// <param name="obj">The object to validate and integrate.</param>
-    /// <returns>The validation or integration outcome.</returns>
+    /// <param name="engine">The settings.</param>
+    /// <param name="obj">The object to add.</param>
+    /// <returns><see cref="IntegralityResult.Success"/>, <see cref="IntegralityResult.InvalidData"/>, or <see cref="IntegralityResult.LimitExceeded"/>.</returns>
     IntegralityResult IntegrateObject(IIntegralityEngine engine, object? obj);
 }

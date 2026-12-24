@@ -5,59 +5,59 @@
 namespace ValueLink.Integrality;
 
 /// <summary>
-/// Records the synchronization result and reported iteration, integration, and trimming counts.
+/// The result of <see cref="Integrality{TGoshujin, TObject}.Integrate"/>, with the number of changes.
 /// </summary>
 public readonly record struct IntegralityResultAndCount
 {
     /// <summary>
-    /// Gets the result of the integration.
+    /// The result of the run.
     /// </summary>
     public readonly IntegralityResult Result;
 
     /// <summary>
-    /// Gets the number of iterations performed during the integration.
+    /// The number of object requests. 0 if the first comparison was sufficient.
     /// </summary>
     public readonly int IterationCount;
 
     /// <summary>
-    /// Gets the count of successfully integrated items.
+    /// The number of objects that were added or replaced.
     /// </summary>
     public readonly int IntegratedCount;
 
     /// <summary>
-    /// Gets the count of trimmed items during the integration.
+    /// The number that <see cref="Integrality{TGoshujin, TObject}.Trim"/> returned.
     /// </summary>
     public readonly int TrimmedCount;
 
     /// <summary>
-    /// Gets a value indicating whether the integration result is successful.
+    /// Gets a value indicating whether <see cref="Result"/> is <see cref="IntegralityResult.Success"/>.
     /// </summary>
     public bool IsSuccess => this.Result == IntegralityResult.Success;
 
     /// <summary>
-    /// Gets a value indicating whether the reported integration or trimming count is positive.
+    /// Gets a value indicating whether objects were added, replaced, or trimmed.
     /// </summary>
     /// <remarks>
-    /// Removals performed while comparing keys are not included in these counters.
+    /// It does not include objects that were removed because of <see cref="Integrality{TGoshujin, TObject}.RemoveIfItemNotFound"/>.
     /// </remarks>
     public bool IsModified => this.IntegratedCount > 0 || this.TrimmedCount > 0;
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="IntegralityResultAndCount"/> struct with the specified result.
+    /// Initializes a new instance of the <see cref="IntegralityResultAndCount"/> struct without changes.
     /// </summary>
-    /// <param name="result">The result of the integration.</param>
+    /// <param name="result">The result of the run.</param>
     public IntegralityResultAndCount(IntegralityResult result)
     {
         this.Result = result;
     }
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="IntegralityResultAndCount"/> struct with the specified result, iteration count, integrated count, and trimmed count.
+    /// Initializes a new instance of the <see cref="IntegralityResultAndCount"/> struct.
     /// </summary>
-    /// <param name="result">The result of the integration.</param>
-    /// <param name="iterationCount">The number of iterations performed during the integration.</param>
-    /// <param name="integratedCount">The count of successfully integrated items.</param>
-    /// <param name="trimmedCount">The count of trimmed items during the integration.</param>
+    /// <param name="result">The result of the run.</param>
+    /// <param name="iterationCount">The number of object requests.</param>
+    /// <param name="integratedCount">The number of objects that were added or replaced.</param>
+    /// <param name="trimmedCount">The number of objects that were trimmed.</param>
     public IntegralityResultAndCount(IntegralityResult result, int iterationCount, int integratedCount, int trimmedCount)
     {
         this.Result = result;

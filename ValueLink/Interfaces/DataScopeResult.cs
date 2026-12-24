@@ -3,63 +3,57 @@
 namespace ValueLink;
 
 /// <summary>
-/// Represents the result of a data lock attempt.
+/// The result of an attempt to lock or delete data.
 /// </summary>
 public enum DataScopeResult
 {
     /// <summary>
-    /// The object was not found, so the requested retrieval could not be performed.<br/>
-    /// <see cref="AcquisitionMode.GetOnly" /> -> <see cref="DataScopeResult.Retrieved"/> or <see cref="DataScopeResult.NotFound"/>.
+    /// The data does not exist. The result of <see cref="AcquisitionMode.GetOnly"/>, <see cref="AcquisitionMode.GetOnlyIgnoreState"/>, and a deletion.
     /// </summary>
     NotFound,
 
     /// <summary>
-    /// An existing object was successfully retrieved.<br/>
-    /// <see cref="AcquisitionMode.GetOnly" /> -> <see cref="DataScopeResult.Retrieved"/> or <see cref="DataScopeResult.NotFound"/>.<br/>
-    /// <see cref="AcquisitionMode.GetOrCreate" /> -> <see cref="DataScopeResult.Retrieved"/> or <see cref="DataScopeResult.Created"/>.
+    /// Existing data is locked. The result of <see cref="AcquisitionMode.GetOnly"/>, <see cref="AcquisitionMode.GetOnlyIgnoreState"/>, and <see cref="AcquisitionMode.GetOrCreate"/>.
     /// </summary>
     Retrieved,
 
     /// <summary>
-    /// A new object was successfully created.<br/>
-    /// <see cref="AcquisitionMode.GetOrCreate" /> -> <see cref="DataScopeResult.Retrieved"/> or <see cref="DataScopeResult.Created"/>.<br/>
-    /// <see cref="AcquisitionMode.CreateOnly" /> -> <see cref="DataScopeResult.Created"/> or <see cref="DataScopeResult.AlreadyExists"/>.
+    /// New data is locked. The result of <see cref="AcquisitionMode.GetOrCreate"/> and <see cref="AcquisitionMode.CreateOnly"/>.
     /// </summary>
     Created,
 
     /// <summary>
-    /// The specified data already exists.<br/>
-    /// <see cref="AcquisitionMode.CreateOnly" /> -> <see cref="DataScopeResult.Created"/> or <see cref="DataScopeResult.AlreadyExists"/>.
+    /// The data already exists, so it was not created. The result of <see cref="AcquisitionMode.CreateOnly"/>.
     /// </summary>
     AlreadyExists,
 
     /// <summary>
-    /// The object was deleted successfully.
+    /// The object was deleted.
     /// </summary>
     Deleted,
 
     /// <summary>
-    /// The deletion operation timed out, and the object was force-deleted.
+    /// The object was deleted after the time limit, without waiting for its lock.
     /// </summary>
     ForceDeleted,
 
     /// <summary>
-    /// The lock attempt failed because the operation timed out.
+    /// The lock was not released before the timeout, or the operation was canceled.
     /// </summary>
     Timeout,
 
     /// <summary>
-    /// The lock attempt is no longer valid because the resource has become obsolete or invalidated.
+    /// The object or its owner has been deleted or released, so the data can no longer be locked.
     /// </summary>
     Obsolete,
 
     /// <summary>
-    /// The object's control state does not permit lock acquisition.
+    /// The data has the flag <see cref="DataControlState.NotLockable"/>.
     /// </summary>
     NotLockable,
 
     /// <summary>
-    /// Failed to acquire lock due to the storage engine being shut down.
+    /// The storage has been shut down.
     /// </summary>
     Shutdown,
 }

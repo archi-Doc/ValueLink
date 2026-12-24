@@ -3,22 +3,22 @@
 namespace ValueLink;
 
 /// <summary>
-/// Represents the state of the goshujin.
+/// The state of an owner with <see cref="IsolationLevel.RepeatableRead"/> or <see cref="IsolationLevel.ReadCommitted"/>. It changes when a storage library releases or deletes the owner.
 /// </summary>
 public enum GoshujinState
 {
     /// <summary>
-    /// The goshujin is in a valid state.
+    /// The owner can be used. This is the state of a new owner.
     /// </summary>
     Valid,
 
     /// <summary>
-    /// The goshujin is in the process of being released.
+    /// The owner is being released from memory, and does not accept new writers.
     /// </summary>
     Releasing,
 
     /// <summary>
-    /// The goshujin is not in a valid state because it has been released or deleted.
+    /// The owner has been released or deleted. Do not use it any longer.
     /// </summary>
     Obsolete,
 }

@@ -3,27 +3,27 @@
 namespace ValueLink.Integrality;
 
 /// <summary>
-/// Identifies the kind of an integrality protocol packet (the first byte of the packet).
+/// The first byte of a synchronization packet. For generated code; applications transfer packets without reading them.
 /// </summary>
 public enum IntegralityPacketType : byte
 {
     /// <summary>
-    /// A request carrying the source owner's hash.
+    /// A request with the hash of the local owner.
     /// </summary>
     Probe,
 
     /// <summary>
-    /// A response carrying the target owner's hash and its key/hash list.
+    /// A response with the hash of the source owner, and with the key and hash of each object if the hashes differ.
     /// </summary>
     ProbeResponse,
 
     /// <summary>
-    /// A request for the objects with the listed keys.
+    /// A request with the keys of the objects to transfer.
     /// </summary>
     Get,
 
     /// <summary>
-    /// A response carrying the requested objects.
+    /// A response with the requested objects.
     /// </summary>
     GetResponse,
 }

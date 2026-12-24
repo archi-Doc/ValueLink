@@ -879,8 +879,12 @@ public class ValueLinkObject : VisceralObjectBase<ValueLinkObject>
             return;
         }
 
+        ssb.AppendLine("/// <summary>Loads the owner, and returns the object of a key without loading its data.</summary>");
+        ssb.AppendLine("/// <returns>The object, or <see langword=\"null\"/> if the key does not exist or the owner could not be locked.</returns>");
         ssb.AppendLine($"public static ValueTask<{pointName}?> Find(this CrystalData.StoragePoint<{this.GoshujinFullName}> storagePoint, {keyName} key, CancellationToken cancellationToken = default) => Find(storagePoint, key, ValueLinkSettings.LockTimeout, cancellationToken);");
 
+        ssb.AppendLine("/// <summary>Loads the owner, and returns the object of a key without loading its data.</summary>");
+        ssb.AppendLine("/// <returns>The object, or <see langword=\"null\"/> if the key does not exist or the owner could not be locked.</returns>");
         using (var tryLock = ssb.ScopeBrace($"public static async ValueTask<{pointName}?> Find(this CrystalData.StoragePoint<{this.GoshujinFullName}> storagePoint, {keyName} key, TimeSpan timeout, CancellationToken cancellationToken = default)"))
         {
             using (var scope = ssb.ScopeBrace($"using (var scope = await storagePoint.{ValueLinkBody.TryLockMethodName}(AcquisitionMode.GetOnly, timeout, cancellationToken, default).ConfigureAwait(false))"))
@@ -890,8 +894,12 @@ public class ValueLinkObject : VisceralObjectBase<ValueLinkObject>
             }
         }
 
+        ssb.AppendLine("/// <summary>Loads the owner, and returns the data of a key without keeping it locked.</summary>");
+        ssb.AppendLine("/// <returns>The data, or the default value if the key does not exist, or the wait timed out or was canceled.</returns>");
         ssb.AppendLine($"public static ValueTask<{dataName}?> TryGet(this CrystalData.StoragePoint<{this.GoshujinFullName}> storagePoint, {keyName} key, CancellationToken cancellationToken = default) => TryGet(storagePoint, key, ValueLinkSettings.LockTimeout, cancellationToken);");
 
+        ssb.AppendLine("/// <summary>Loads the owner, and returns the data of a key without keeping it locked.</summary>");
+        ssb.AppendLine("/// <returns>The data, or the default value if the key does not exist, or the wait timed out or was canceled.</returns>");
         using (var tryGet = ssb.ScopeBrace($"public static async ValueTask<{dataName}?> TryGet(this CrystalData.StoragePoint<{this.GoshujinFullName}> storagePoint, {keyName} key, TimeSpan timeout, CancellationToken cancellationToken = default)"))
         {
             ssb.AppendLine("var g = await storagePoint.TryGet().ConfigureAwait(false);");
@@ -899,8 +907,12 @@ public class ValueLinkObject : VisceralObjectBase<ValueLinkObject>
             ssb.AppendLine("else return await g.TryGet(key, timeout, cancellationToken).ConfigureAwait(false);");
         }
 
+        ssb.AppendLine("/// <summary>Loads or creates the owner, and locks the data of a key, so that you can create or change it.</summary>");
+        ssb.AppendLine("/// <returns>A scope, which must be disposed. Check <c>IsValid</c> before you use its data.</returns>");
         ssb.AppendLine($"public static ValueTask<DataScope<{dataName}>> {ValueLinkBody.TryLockMethodName}(this CrystalData.StoragePoint<{this.GoshujinFullName}> storagePoint, {keyName} key, AcquisitionMode acquisitionMode, CancellationToken cancellationToken = default, Func<IStructuralObject, {dataName}>? factory = default) => {ValueLinkBody.TryLockMethodName}(storagePoint, key, acquisitionMode, ValueLinkSettings.LockTimeout, cancellationToken, factory);");
 
+        ssb.AppendLine("/// <summary>Loads or creates the owner, and locks the data of a key, so that you can create or change it.</summary>");
+        ssb.AppendLine("/// <returns>A scope, which must be disposed. Check <c>IsValid</c> before you use its data.</returns>");
         using (var tryLock = ssb.ScopeBrace($"public static async ValueTask<DataScope<{dataName}>> {ValueLinkBody.TryLockMethodName}(this CrystalData.StoragePoint<{this.GoshujinFullName}> storagePoint, {keyName} key, AcquisitionMode acquisitionMode, TimeSpan timeout, CancellationToken cancellationToken = default, Func<IStructuralObject, {dataName}>? factory = default)"))
         {
             ssb.AppendLine($"{pointName}? point = default;");
@@ -914,8 +926,12 @@ public class ValueLinkObject : VisceralObjectBase<ValueLinkObject>
             ssb.AppendLine($"else return await point.{ValueLinkBody.TryLockMethodName}(AcquisitionMode.GetOrCreate, timeout, cancellationToken, factory).ConfigureAwait(false);");
         }
 
+        ssb.AppendLine("/// <summary>Loads the owner, and deletes the object of a key and its data. Waits while the data is locked.</summary>");
+        ssb.AppendLine("/// <returns><c>Deleted</c>, <c>ForceDeleted</c>, or <c>NotFound</c>, or the reason why the owner could not be locked.</returns>");
         ssb.AppendLine($"public static Task<DataScopeResult> Delete(this CrystalData.StoragePoint<{this.GoshujinFullName}> storagePoint, {keyName} key, DateTime forceDeleteAfter = default) => Delete(storagePoint, key, ValueLinkSettings.LockTimeout, default, forceDeleteAfter);");
 
+        ssb.AppendLine("/// <summary>Loads the owner, and deletes the object of a key and its data. Waits while the data is locked.</summary>");
+        ssb.AppendLine("/// <returns><c>Deleted</c>, <c>ForceDeleted</c>, or <c>NotFound</c>, or the reason why the owner could not be locked.</returns>");
         using (var tryLock = ssb.ScopeBrace($"public static async Task<DataScopeResult> Delete(this CrystalData.StoragePoint<{this.GoshujinFullName}> storagePoint, {keyName} key, TimeSpan timeout, CancellationToken cancellationToken = default, DateTime forceDeleteAfter = default)"))
         {
             using (var scope = ssb.ScopeBrace($"using (var scope = await storagePoint.{ValueLinkBody.TryLockMethodName}(AcquisitionMode.GetOnly, timeout, cancellationToken, default).ConfigureAwait(false))"))
@@ -1068,6 +1084,7 @@ public class ValueLinkObject : VisceralObjectBase<ValueLinkObject>
 
         if (this.ObjectFlag.HasFlag(ValueLinkObjectFlag.GenerateINotifyPropertyChanged))
         {// Generate PropertyChanged
+            ssb.AppendLine("/// <summary>Occurs when the value of a property with <c>AutoNotify</c> has changed, or when <c>SetProperty</c> has changed a value.</summary>");
             ssb.AppendLine("public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;");
             if (this.ObjectFlag.HasFlag(ValueLinkObjectFlag.GenerateSetProperty))
             {
@@ -1102,6 +1119,10 @@ public class ValueLinkObject : VisceralObjectBase<ValueLinkObject>
         if (this.ObjectAttribute?.Isolation == IsolationLevel.ReadCommitted)
         {
             var overrideString = this.ObjectFlag.HasFlag(ValueLinkObjectFlag.DerivedFromStoragePoint) ? "override " : string.Empty;
+            ssb.AppendLine("/// <summary>Removes this object from its owner, and deletes its data. Waits while the data is locked.</summary>");
+            ssb.AppendLine("/// <param name=\"forceDeleteAfter\">The UTC time after which the object is deleted even if its data is locked. The default value waits without a limit.</param>");
+            ssb.AppendLine("/// <param name=\"writeJournal\">Not used. An owner always records the deletion in its journal.</param>");
+            ssb.AppendLine("/// <returns>A task that completes when the data is deleted.</returns>");
             using (var scopeMethod = ssb.ScopeBrace($"public {overrideString}Task DeleteData(DateTime forceDeleteAfter = default, bool writeJournal = true)"))
             {
                 ssb.AppendLine($"if (this.{this.ObjectAttribute!.GoshujinPropertyName} is {{ }} goshujin) return goshujin.Delete(this.{this.UniqueLink?.TargetName}, forceDeleteAfter);");
@@ -1358,11 +1379,12 @@ public class ValueLinkObject : VisceralObjectBase<ValueLinkObject>
     {
         var disposedIdentifier = this.Identifier.GetIdentifier();
         ssb.AppendLine();
-        ssb.AppendLine("/// <summary>Edits a record copy under an exclusive writer lock and publishes changes on commit.</summary>");
-        ssb.AppendLine("/// <remarks>Acquire through TryLock or TryLockAsync. Field and auto-property reads and unchanged assignments avoid record copies. Dispose is idempotent; other operations throw after disposal. Copy mutable reference-type members before editing them.</remarks>");
+        ssb.AppendLine("/// <summary>Edits a copy of a record. Set its properties, call <c>Commit</c> to publish the copy, and dispose the writer.</summary>");
+        ssb.AppendLine("/// <remarks>Get a writer from <c>TryLock</c> or <c>TryLockAsync</c> of the owner or of the record. Only one writer at a time can edit a record. Copies are shallow: replace a list or another object in the record instead of changing it.</remarks>");
 
         using (var scopeClass = ssb.ScopeBrace($"public partial class {ValueLinkBody.WriterClassName} : IDisposable"))
         {
+            ssb.AppendLine("/// <summary>For generated code. Get a writer from <c>TryLock</c> or <c>TryLockAsync</c>.</summary>");
             using (var scopeConstructor = ssb.ScopeBrace($"public {ValueLinkBody.WriterClassName}({this.LocalName} instance)"))
             {
                 ssb.AppendLine("this.original = instance;");
@@ -1371,7 +1393,7 @@ public class ValueLinkObject : VisceralObjectBase<ValueLinkObject>
 
             ssb.AppendLine();
 
-            ssb.AppendLine("/// <summary>Gets the editable record copy, creating it on first access.</summary>");
+            ssb.AppendLine("/// <summary>Gets the edited copy, for example to call its methods. Change its members with the properties of the writer, because <c>Commit</c> does not notice when a key of the copy is changed directly.</summary>");
             ssb.AppendLine($"public {this.LocalName} Instance {{ get {{ ObjectDisposedException.ThrowIf(this.{disposedIdentifier}, this); return this.instance ??= this.original with {{ }}; }} }}");
             ssb.AppendLine($"private {this.LocalName} original;");
             ssb.AppendLine($"private {this.LocalName}? instance;");
@@ -1382,9 +1404,9 @@ public class ValueLinkObject : VisceralObjectBase<ValueLinkObject>
 
             this.Generate_RepeatableRead_WriterClass_Commit(ssb, disposedIdentifier);
 
-            ssb.AppendLine("/// <summary>Marks the record for deletion on the next commit.</summary>");
+            ssb.AppendLine("/// <summary>Deletes the record with the next <c>Commit</c>.</summary>");
             ssb.AppendLine($"public void Delete() {{ ObjectDisposedException.ThrowIf(this.{disposedIdentifier}, this); this.__erase_flag__ = true; }}");
-            ssb.AppendLine("/// <summary>Discards unpublished edits while retaining the writer lock.</summary>");
+            ssb.AppendLine("/// <summary>Discards the changes since the last <c>Commit</c>. You can continue to use the writer.</summary>");
             using (var scopeRollback = ssb.ScopeBrace($"public void Rollback()"))
             {
                 ssb.AppendLine($"ObjectDisposedException.ThrowIf(this.{disposedIdentifier}, this);");
@@ -1402,7 +1424,7 @@ public class ValueLinkObject : VisceralObjectBase<ValueLinkObject>
                 }
             }
 
-            ssb.AppendLine("/// <summary>Discards unpublished edits and releases the writer once, even when called repeatedly.</summary>");
+            ssb.AppendLine("/// <summary>Discards the changes that are not committed, and lets other writers edit the record. A new record that was never committed is removed from its owner.</summary>");
             using (var scopeDispose = ssb.ScopeBrace($"public void Dispose()"))
             {
                 ssb.AppendLine($"if (this.{disposedIdentifier}) return;");
@@ -1423,6 +1445,7 @@ public class ValueLinkObject : VisceralObjectBase<ValueLinkObject>
             }
 
             // ssb.AppendLine($"public {this.ObjectAttribute!.GoshujinClassName}? {this.ObjectAttribute!.GoshujinPropertyName} {{ get; set; }}");
+            ssb.AppendLine("/// <summary>Gets or sets the owner of the record. <c>Commit</c> moves the record to the new owner, or removes it if the owner is <see langword=\"null\"/>.</summary>");
             ssb.AppendLine($"public {this.ObjectAttribute!.GoshujinClassName}? {this.ObjectAttribute!.GoshujinPropertyName} {{ get {{ ObjectDisposedException.ThrowIf(this.{disposedIdentifier}, this); return (this.instance ?? this.original).{this.GoshujinInstanceIdentifier}; }} set {{ ObjectDisposedException.ThrowIf(this.{disposedIdentifier}, this); if (!ReferenceEquals((this.instance ?? this.original).{this.GoshujinInstanceIdentifier}, value)) this.Instance.{this.GoshujinInstanceIdentifier} = value; }} }}");
 
             if (this.Members is not null)
@@ -1448,8 +1471,8 @@ public class ValueLinkObject : VisceralObjectBase<ValueLinkObject>
 
     internal void Generate_RepeatableRead_WriterClass_Commit(ScopingStringBuilder ssb, string disposedIdentifier)
     {
-        ssb.AppendLine("/// <summary>Publishes pending edits while retaining the writer lock.</summary>");
-        ssb.AppendLine("/// <returns>The published record, or null if a key conflict or owner state prevents publication.</returns>");
+        ssb.AppendLine("/// <summary>Publishes the edited copy in all chains, or deletes the record after <c>Delete</c>. You can continue to use the writer.</summary>");
+        ssb.AppendLine("/// <returns>The current version of the record, or <see langword=\"null\"/> if the copy cannot be published, for example because another record has the unique key. In this case, the changes are kept.</returns>");
         using (var scopeRollback = ssb.ScopeBrace($"public {this.LocalName}? Commit()"))
         {
             ssb.AppendLine($"ObjectDisposedException.ThrowIf(this.{disposedIdentifier}, this);");
@@ -1592,12 +1615,24 @@ public class ValueLinkObject : VisceralObjectBase<ValueLinkObject>
     internal void Generate_RepeatableRead_Other(ScopingStringBuilder ssb, GeneratorInformation info)
     {
         ssb.AppendLine();
+        ssb.AppendLine("/// <summary>Gets the state of this version of the record: <c>Valid</c> (current), <c>Obsolete</c> (replaced or deleted), or <c>Created</c> (not committed yet).</summary>");
         ssb.AppendLine($"public {ValueLinkBody.RepeatableReadObjectState} State {{ get; private set; }}");
 
         var semaphore = $"this.{this.GoshujinInstanceIdentifier} as {ValueLinkBody.IRepeatableReadSemaphore}";
+        ssb.AppendLine("/// <summary>Waits without a limit until no other writer edits the record, and returns a writer.</summary>");
+        ssb.AppendLine("/// <returns>A writer, which must be disposed, or <see langword=\"null\"/> if this version of the record has been replaced or deleted, or its owner is not valid.</returns>");
         ssb.AppendLine($"public {ValueLinkBody.WriterClassName}? TryLock() => (({this.IRepeatableReadObject})this).TryLockInternal({semaphore});");
+        ssb.AppendLine("/// <summary>Waits up to <c>ValueLinkSettings.LockTimeout</c> until no other writer edits the record, and returns a writer.</summary>");
+        ssb.AppendLine("/// <returns>A writer, which must be disposed, or <see langword=\"null\"/> if the wait timed out, this version of the record has been replaced or deleted, or its owner is not valid.</returns>");
         ssb.AppendLine($"public ValueTask<{ValueLinkBody.WriterClassName}?> {ValueLinkBody.TryLockAsyncMethodName}() => (({this.IRepeatableReadObject})this).TryLockInternalAsync({semaphore});");
+        ssb.AppendLine("/// <summary>Waits until no other writer edits the record, and returns a writer.</summary>");
+        ssb.AppendLine("/// <param name=\"millisecondsTimeout\">The maximum time to wait in milliseconds. -1 waits without a limit.</param>");
+        ssb.AppendLine("/// <returns>A writer, which must be disposed, or <see langword=\"null\"/> if the wait timed out, this version of the record has been replaced or deleted, or its owner is not valid.</returns>");
         ssb.AppendLine($"public ValueTask<{ValueLinkBody.WriterClassName}?> {ValueLinkBody.TryLockAsyncMethodName}(int millisecondsTimeout) => (({this.IRepeatableReadObject})this).TryLockInternalAsync({semaphore}, millisecondsTimeout);");
+        ssb.AppendLine("/// <summary>Waits until no other writer edits the record, and returns a writer.</summary>");
+        ssb.AppendLine("/// <param name=\"millisecondsTimeout\">The maximum time to wait in milliseconds. -1 waits without a limit.</param>");
+        ssb.AppendLine("/// <param name=\"cancellationToken\">A token that cancels the wait with an <c>OperationCanceledException</c>.</param>");
+        ssb.AppendLine("/// <returns>A writer, which must be disposed, or <see langword=\"null\"/> if the wait timed out, this version of the record has been replaced or deleted, or its owner is not valid.</returns>");
         ssb.AppendLine($"public ValueTask<{ValueLinkBody.WriterClassName}?> {ValueLinkBody.TryLockAsyncMethodName}(int millisecondsTimeout, CancellationToken cancellationToken) => (({this.IRepeatableReadObject})this).TryLockInternalAsync({semaphore}, millisecondsTimeout, cancellationToken);");
 
         ssb.AppendLine($"private Arc.Threading.SemaphoreLock {ValueLinkBody.WriterSemaphoreName} = new();");
@@ -1610,6 +1645,8 @@ public class ValueLinkObject : VisceralObjectBase<ValueLinkObject>
 
     internal void Generate_SetProperty(ScopingStringBuilder ssb, GeneratorInformation info)
     {
+        ssb.AppendLine("/// <summary>Changes a field, and raises <c>PropertyChanged</c> if the new value is different. For the setters of your own properties.</summary>");
+        ssb.AppendLine("/// <returns><see langword=\"true\"/> if the value was changed; otherwise, <see langword=\"false\"/>.</returns>");
         using (var scopeMethod = ssb.ScopeBrace("protected virtual bool SetProperty<T>(ref T storage, T value, [CallerMemberName] string? propertyName = null)"))
         {
             using (var scopeIf = ssb.ScopeBrace("if (EqualityComparer<T>.Default.Equals(storage, value))"))
@@ -1705,6 +1742,11 @@ public class ValueLinkObject : VisceralObjectBase<ValueLinkObject>
             ssb.AppendLine($"private static readonly System.ComponentModel.PropertyChangedEventArgs {notificationArgs} = new(\"{main.ValueName}\");");
         }
 
+        if (!main.LinkedObject.IsPartialProperty)
+        {// The declaration of a partial property has its own documentation.
+            ssb.AppendLine($"/// <summary>{this.GetValueSummary(main, sub)}</summary>");
+        }
+
         using (var scopeProperty = ssb.ScopeBrace($"{property.DeclarationAccessibility.AccessibilityToStringPlusSpace()}{requiredString}{partialString}{target.TypeObjectWithNullable.FullNameWithNullable} {main.ValueName}"))
         {
             ssb.AppendLine($"{property.GetterName} => {targetString};");
@@ -1759,7 +1801,9 @@ public class ValueLinkObject : VisceralObjectBase<ValueLinkObject>
         {
             return;
         }
-        else if (x.RequiresTarget && x.Target != null && x.Target.TypeObject != null)
+
+        ssb.AppendLine($"/// <summary>The position of this object in <c>{x.ChainName}</c>.</summary>");
+        if (x.RequiresTarget && x.Target != null && x.Target.TypeObject != null)
         {
             ssb.AppendLine($"{x.GetterAccessibility.AccessibilityToString()} {x.Type.ChainTypeToName()}<{x.Target!.TypeObjectWithNullable!.FullNameWithNullable}, {this.LocalName}>.Link {x.LinkName};");
         }
@@ -1894,7 +1938,7 @@ public class ValueLinkObject : VisceralObjectBase<ValueLinkObject>
             goshujinInterface += $", {this.RepeatableReadGoshujin}";
         }*/
 
-        ssb.AppendLine("/// <summary>Owns linked objects and exposes their generated chains and configured isolation operations.</summary>");
+        ssb.AppendLine($"/// <summary>{this.GetGoshujinSummary()}</summary>");
         using (var scopeClass = ssb.ScopeBrace("public partial class " + this.ObjectAttribute!.GoshujinClassName + goshujinInterface))
         {
             // Constructor
@@ -1925,6 +1969,7 @@ public class ValueLinkObject : VisceralObjectBase<ValueLinkObject>
                     ssb.AppendLine($"System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => this.{this.PrimaryLink.ChainName}.GetEnumerator();");
                 }
 
+                ssb.AppendLine("/// <summary>Gets the number of objects in this owner.</summary>");
                 ssb.AppendLine($"public int Count => this.{this.PrimaryLink.ChainName}.Count;");
             }
 
@@ -1954,6 +1999,7 @@ public class ValueLinkObject : VisceralObjectBase<ValueLinkObject>
             {
                 var overridePrefix = (this.IsolationGoshujin is null && this.SerializableGoshujin is null) ? string.Empty : "override ";
                 ssb.AppendLine("private SemaphoreLock lockObject = new();");
+                ssb.AppendLine("/// <summary>Gets the lock of this owner: <c>using (owner.LockObject.EnterScope())</c>. It is not reentrant.</summary>");
                 ssb.AppendLine($"public {overridePrefix}SemaphoreLock LockObject => this.lockObject;");
                 ssb.AppendLine($"SemaphoreLock {ValueLinkBody.ISerializableSemaphore}.LockObject => this.lockObject;");
             }
@@ -1961,6 +2007,7 @@ public class ValueLinkObject : VisceralObjectBase<ValueLinkObject>
             {
                 var overridePrefix = (this.IsolationGoshujin is null && this.SerializableGoshujin is null) ? string.Empty : "override ";
                 ssb.AppendLine("private Lock lockObject = new();");
+                ssb.AppendLine("/// <summary>Gets the lock that protects the chains of this owner: <c>using (owner.LockObject.EnterScope())</c>.</summary>");
                 ssb.AppendLine($"public {overridePrefix}Lock LockObject => this.lockObject;");
                 ssb.AppendLine($"Lock {ValueLinkBody.IReadCommittedLockProvider}.LockObject => this.lockObject;");
             }
@@ -1968,14 +2015,17 @@ public class ValueLinkObject : VisceralObjectBase<ValueLinkObject>
             {
                 var overridePrefix = (this.IsolationGoshujin is null && this.SerializableGoshujin is null) ? string.Empty : "override ";
                 ssb.AppendLine("private Lock lockObject = new();");
+                ssb.AppendLine("/// <summary>Gets the lock that protects the chains of this owner: <c>using (owner.LockObject.EnterScope())</c>.</summary>");
                 ssb.AppendLine($"public {overridePrefix}Lock LockObject => this.lockObject;");
                 ssb.AppendLine($"Lock {ValueLinkBody.IRepeatableReadSemaphore}.LockObject => this.lockObject;");
             }
 
             if (this.IsolationGoshujin is not null && this.UniqueLink is not null)
             {
+                ssb.AppendLine("/// <inheritdoc/>");
                 ssb.AppendLine($"protected override {this.LocalName}? FindObject({this.UniqueLink.TypeObject.FullName} key) => this.{this.UniqueLink.ChainName}.FindFirst(key);");
 
+                ssb.AppendLine("/// <inheritdoc/>");
                 using (var scopeNewObject = ssb.ScopeBrace($"protected override {this.LocalName} NewObject({this.UniqueLink.TypeObject.FullName} key)"))
                 {
                     if (this.TinyhandAttribute?.UseServiceProvider == true)
@@ -2268,6 +2318,8 @@ public class ValueLinkObject : VisceralObjectBase<ValueLinkObject>
             return;
         }
 
+        ssb.AppendLine("/// <summary>Determines whether another owner contains equal objects.</summary>");
+        ssb.AppendLine("/// <returns><see langword=\"true\"/> if the owners have the same number of objects, and all objects are equal; otherwise, <see langword=\"false\"/>.</returns>");
         using (var scopeMethod = ssb.ScopeBrace($"public bool ObjectEquals(object? otherObject)"))
         {
             ssb.AppendLine($"if (otherObject is not {this.GoshujinFullName} other) return false;");
@@ -2303,6 +2355,7 @@ public class ValueLinkObject : VisceralObjectBase<ValueLinkObject>
 
     internal void GenerateGoshujin_Constructor(ScopingStringBuilder ssb, GeneratorInformation info)
     {
+        ssb.AppendLine("/// <summary>Initializes a new owner without objects.</summary>");
         using (var scopeMethod = ssb.ScopeBrace($"public {this.ObjectAttribute!.GoshujinClassName}()"))
         {
             if (this.Links == null)
@@ -2782,6 +2835,9 @@ public class ValueLinkObject : VisceralObjectBase<ValueLinkObject>
     {// I've implemented this feature, but I'm wondering if I should enable it due to my coding philosophy.
         if (this.ObjectAttribute?.Isolation == IsolationLevel.RepeatableRead)
         {
+            ssb.AppendLine("/// <summary>Adds a record to this owner and its chains. Continue with the returned record, because <c>x</c> becomes obsolete.</summary>");
+            ssb.AppendLine("/// <param name=\"x\">The current version of a record.</param>");
+            ssb.AppendLine("/// <returns>The new version of the record, or <see langword=\"null\"/> if this owner already contains the unique key, or <c>x</c> is obsolete.</returns>");
             using (var scopeMethod = ssb.ScopeBrace($"public {this.LocalName}? Add({this.LocalName} x)"))
             {
                 using (var scopeLock = ssb.ScopeBrace("using (var w = x.TryLock())"))
@@ -2793,6 +2849,8 @@ public class ValueLinkObject : VisceralObjectBase<ValueLinkObject>
         }
         else
         {
+            ssb.AppendLine("/// <summary>Adds an object to this owner and its chains. The object first leaves its previous owner. Objects with the same unique key are not rejected.</summary>");
+            ssb.AppendLine("/// <param name=\"x\">The object to add.</param>");
             ssb.AppendLine($"public void Add({this.LocalName} x) => x.{this.ObjectAttribute!.GoshujinPropertyName} = this;");
         }
 
@@ -2865,6 +2923,9 @@ public class ValueLinkObject : VisceralObjectBase<ValueLinkObject>
     {// I've implemented this feature, but I'm wondering if I should enable it due to my coding philosophy.
         if (this.ObjectAttribute?.Isolation == IsolationLevel.RepeatableRead)
         {
+            ssb.AppendLine("/// <summary>Removes a record from this owner and all chains.</summary>");
+            ssb.AppendLine("/// <param name=\"x\">The current version of a record.</param>");
+            ssb.AppendLine("/// <returns>The removed record, or <see langword=\"null\"/> if this is not its owner, or <c>x</c> is obsolete.</returns>");
             using (var scopeMethod = ssb.ScopeBrace($"public {this.LocalName}? Remove({this.LocalName} x)"))
             {
                 using (var scopeLock = ssb.ScopeBrace("using (var w = x.TryLock())"))
@@ -2876,6 +2937,9 @@ public class ValueLinkObject : VisceralObjectBase<ValueLinkObject>
         }
         else
         {
+            ssb.AppendLine("/// <summary>Removes an object from this owner and all chains.</summary>");
+            ssb.AppendLine("/// <param name=\"x\">The object to remove.</param>");
+            ssb.AppendLine("/// <returns><see langword=\"true\"/> if the object was removed; <see langword=\"false\"/> if this is not its owner.</returns>");
             ssb.AppendLine($"public bool Remove({this.LocalName} x) => {this.ValueLinkInternalHelper}.{ValueLinkBody.RemoveFromGoshujinName}(x, this);");
         }
 
@@ -2987,7 +3051,7 @@ public class ValueLinkObject : VisceralObjectBase<ValueLinkObject>
             return;
         }
 
-        ssb.AppendLine("/// <summary>Clears all chain memberships while preserving object owner references.</summary>");
+        ssb.AppendLine("/// <summary>Removes all objects from all chains. The objects keep this owner.</summary>");
         using (var scopeMethod = ssb.ScopeBrace($"public void ClearChains()"))
         {
             if (this.ObjectFlag.HasFlag(ValueLinkObjectFlag.IntegralityEnabled))
@@ -3019,8 +3083,7 @@ public class ValueLinkObject : VisceralObjectBase<ValueLinkObject>
         }
         else
         {
-            ssb.AppendLine("/// <summary>Removes a snapshot of the primary chain's objects from this owner and all chains.</summary>");
-            ssb.AppendLine("/// <remarks>Uses a pooled snapshot and preserves removal callbacks. Acquire the owner lock when synchronization is required.</remarks>");
+            ssb.AppendLine("/// <summary>Removes all objects from this owner and all chains.</summary>");
             using (var scopeMethod = ssb.ScopeBrace($"public void ClearAll()"))
             {
                 ssb.AppendLine("var count = this.Count;");
@@ -3067,7 +3130,9 @@ public class ValueLinkObject : VisceralObjectBase<ValueLinkObject>
             {
                 continue;
             }
-            else if (link.Type == ChainType.Ordered || link.Type == ChainType.ReverseOrdered || link.Type == ChainType.Unordered)
+
+            ssb.AppendLine($"/// <summary>{GetChainSummary(link)}</summary>");
+            if (link.Type == ChainType.Ordered || link.Type == ChainType.ReverseOrdered || link.Type == ChainType.Unordered)
             {
                 ssb.AppendLine($"public {link.Type.ChainTypeToName()}<{link.Target!.TypeObjectWithNullable!.FullNameWithNullable}, {this.LocalName}> {link.ChainName} {{ get; }}");
             }
@@ -3082,6 +3147,11 @@ public class ValueLinkObject : VisceralObjectBase<ValueLinkObject>
     {
         var goshujinAccessibility = this.ObjectAttribute!.Restricted ? "internal " : "public ";
         var isPartial = this.IsPartialGoshujin ? "partial " : string.Empty;
+        if (!this.IsPartialGoshujin)
+        {// The declaration of a partial property has its own documentation.
+            ssb.AppendLine($"/// <summary>{this.GetGoshujinPropertySummary()}</summary>");
+        }
+
         using (var scopeProperty = ssb.ScopeBrace($"{goshujinAccessibility}{isPartial}{this.ObjectAttribute!.GoshujinClassName}? {this.ObjectAttribute!.GoshujinPropertyName}"))
         {
             ssb.AppendLine($"get => this.{this.GoshujinInstanceIdentifier};");
@@ -3094,6 +3164,69 @@ public class ValueLinkObject : VisceralObjectBase<ValueLinkObject>
 
         ssb.AppendLine();
     }
+
+    internal static string GetChainSummary(Linkage link)
+    {
+        var summary = link.Type switch
+        {
+            ChainType.LinkedList => "Gets the linked list of the objects.",
+            ChainType.StackList => "Gets the stack of the objects.",
+            ChainType.QueueList => "Gets the queue of the objects.",
+            ChainType.Ordered => $"Gets the objects sorted by <c>{link.TargetName}</c> in ascending order.",
+            ChainType.ReverseOrdered => $"Gets the objects sorted by <c>{link.TargetName}</c> in descending order.",
+            ChainType.Unordered => $"Gets the hash table of the objects with the key <c>{link.TargetName}</c>.",
+            ChainType.Observable => "Gets the list of the objects, which reports its changes.",
+            ChainType.SlidingList => "Gets the sliding window of the objects. Set its capacity with <c>Resize</c>, and add the objects yourself.",
+            _ => "Gets the list of the objects.",
+        };
+
+        if (link.Primary)
+        {
+            summary += " It contains every object of the owner.";
+        }
+        else if (!link.AutoLink && link.Type != ChainType.SlidingList)
+        {
+            summary += " Objects are not added automatically.";
+        }
+
+        return summary;
+    }
+
+    internal string GetValueSummary(Linkage main, Linkage[] sub)
+    {
+        var actions = new List<string>();
+        var chains = sub.Prepend(main).Where(x => x.IsValidLink).Select(x => $"<c>{x.ChainName}</c>").ToArray();
+        if (chains.Length > 0)
+        {
+            actions.Add($"updates {string.Join(" and ", chains)}");
+        }
+
+        if (main.AutoNotify && this.PropertyChangedDeclaration != DeclarationCondition.NotDeclared)
+        {
+            var eventName = this.PropertyChangedDeclaration == DeclarationCondition.ExplicitlyDeclared ? this.ObjectAttribute!.PropertyChangedEventName : "PropertyChanged";
+            actions.Add($"raises <c>{eventName}</c>");
+        }
+
+        var summary = $"Gets or sets <c>{main.TargetName}</c>.";
+        return actions.Count == 0 ? summary : $"{summary} A change {string.Join(", and ", actions)}.";
+    }
+
+    internal string GetGoshujinSummary()
+        => this.ObjectAttribute!.Isolation switch
+        {
+            IsolationLevel.Serializable => "Contains the objects of this model and their chains. Hold <c>LockObject</c> while you use the owner, its chains, or a value property of an object.",
+            IsolationLevel.ReadCommitted => "Contains the objects of this model and their chains. Use <c>TryGet</c>, <c>TryLock</c>, and <c>Delete</c> to access their data. Hold <c>LockObject</c> only while you use the chains or <c>Count</c>.",
+            IsolationLevel.RepeatableRead => "Contains the records of this model and their chains. Use <c>TryGet</c> to read a record, and <c>TryLock</c> to create, change, or delete one. Hold <c>LockObject</c> only while you use the chains, <c>Count</c>, or <c>foreach</c>.",
+            _ => "Contains the objects of this model and their chains. It has no lock: use it from a single thread, or protect it with your own lock.",
+        };
+
+    internal string GetGoshujinPropertySummary()
+        => this.ObjectAttribute!.Isolation switch
+        {
+            IsolationLevel.ReadCommitted => "Gets the owner of this object.",
+            IsolationLevel.RepeatableRead => $"Gets the owner of this record. To change it, set <c>{this.ObjectAttribute.GoshujinPropertyName}</c> of a writer, or use <c>Add</c> or <c>Remove</c> of the owner.",
+            _ => "Gets or sets the owner of this object. Setting it removes the object from all chains of the previous owner, and adds it to the chains of the new one.",
+        };
 
     internal bool ContainTinyhandObjectAttribute()
     {

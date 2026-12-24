@@ -11,49 +11,75 @@ using Tinyhand;
 namespace ValueLink;
 
 /// <summary>
-/// Provides keyed access and writer acquisition for a repeatable-read owner.
+/// The base class of generated owners with <see cref="IsolationLevel.RepeatableRead"/>: readers get records that never change, and writers publish edited copies.
 /// </summary>
-/// <typeparam name="TKey">The type of key class.</typeparam>
-/// <typeparam name="TObject">The type of object class.</typeparam>
-/// <typeparam name="TGoshujin">The type of goshujin class.</typeparam>
-/// <typeparam name="TWriter">The type of writer class.</typeparam>
+/// <typeparam name="TKey">The type of the unique key.</typeparam>
+/// <typeparam name="TObject">The type of the records.</typeparam>
+/// <typeparam name="TGoshujin">The type of the generated owner.</typeparam>
+/// <typeparam name="TWriter">The type of the generated writer, <c>WriterClass</c>.</typeparam>
 /// <remarks>
-/// Writers publish record copies on commit. Mutable reference-type members remain shared unless explicitly copied by the caller.
+/// Read a record with <see cref="TryGet(TKey)"/>. To create, change, or delete a record, get a writer with <see cref="TryLock(TKey, AcquisitionMode)"/>, set its properties, call <c>Commit</c>, and dispose the writer.<br/>
+/// <c>Commit</c> publishes the edited copy in all chains and returns it, or returns <see langword="null"/> if the copy cannot be published, for example because another record has the unique key.
+/// Records that you got before stay unchanged, but their state is <see cref="RepeatableReadObjectState.Obsolete"/>.<br/>
+/// Copies are shallow: replace a list or another object in a record instead of changing it, because all versions of the record share it.<br/>
+/// The methods are thread-safe. Hold <see cref="LockObject"/> only when you use the chains directly, and do not wait for a writer while you hold it, which can cause a deadlock.
 /// </remarks>
+/// <example>
+/// <code>
+/// using (var writer = owner.TryLock(id, AcquisitionMode.GetOrCreate))
+/// {
+///     if (writer is not null)
+///     {
+///         writer.Balance += 50;
+///         writer.Commit();
+///     }
+/// }
+///
+/// var record = owner.TryGet(id);
+/// </code>
+/// </example>
 public abstract class RepeatableReadGoshujin<TKey, TObject, TGoshujin, TWriter> : IRepeatableReadSemaphore
     where TObject : class, IRepeatableReadObject<TWriter>, IValueLinkObjectInternal<TGoshujin, TObject>
     where TGoshujin : RepeatableReadGoshujin<TKey, TObject, TGoshujin, TWriter>, IGoshujin
     where TWriter : class
 {
     /// <summary>
-    /// Gets the lock protecting owner state and chains.
+    /// Gets the lock that protects the chains of the owner.
     /// </summary>
+    /// <remarks>
+    /// Hold it while you use the chains directly: <c>using (owner.LockObject.EnterScope())</c>. The other methods take it themselves.
+    /// </remarks>
     public abstract Lock LockObject { get; }
 
     /// <summary>
-    /// Gets or sets the owner's lifecycle state while holding LockObject.
+    /// Gets or sets the state of the owner. For storage libraries: set it only while you hold <see cref="LockObject"/>.
     /// </summary>
     public GoshujinState State { get; set; }
 
     /// <summary>
-    /// Gets or sets the active acquisition count while holding LockObject.
+    /// Gets or sets the number of writers that are not disposed. For storage libraries: use it only while you hold <see cref="LockObject"/>.
     /// </summary>
     public int AcquisitionCount { get; set; }
 
     /// <summary>
-    /// Finds a record by its unique key while the caller holds LockObject.
+    /// Finds a record by its unique key. The generator implements it. The caller must hold <see cref="LockObject"/>.
     /// </summary>
-    /// <param name="key">The unique key of the record.</param>
-    /// <returns>The selected record, or null if no record matches.</returns>
+    /// <param name="key">The unique key.</param>
+    /// <returns>The record, or <see langword="null"/> if the key does not exist.</returns>
     protected abstract TObject? FindObject(TKey key);
 
     /// <summary>
-    /// Creates an unowned record with the requested unique key.
+    /// Creates a record with the specified key, which has no owner yet. The generator implements it.
     /// </summary>
-    /// <param name="key">The unique key of the record.</param>
-    /// <returns>A new unowned record with the requested key.</returns>
+    /// <param name="key">The unique key.</param>
+    /// <returns>The new record, with the state <see cref="RepeatableReadObjectState.Created"/>.</returns>
     protected abstract TObject NewObject(TKey key);
 
+    /// <summary>
+    /// Stores the objects of the primary chain, and releases them from memory if requested. The generated owner calls it for a storage library.
+    /// </summary>
+    /// <param name="storeMode">Specifies whether the objects are also released from memory.</param>
+    /// <returns><see langword="true"/> if all records were stored; <see langword="false"/> if a record could not be stored, or the owner is in use and cannot be released.</returns>
     protected async Task<bool> GoshujinStoreData(StoreMode storeMode)
     {
         TObject[] array;
@@ -94,6 +120,12 @@ public abstract class RepeatableReadGoshujin<TKey, TObject, TGoshujin, TWriter> 
         return true;
     }
 
+    /// <summary>
+    /// Makes the owner obsolete, removes all records from the chains, and deletes their data. The generated owner calls it for a storage library.
+    /// </summary>
+    /// <param name="forceDeleteAfter">The UTC time after which data is deleted even if it is in use. The default value waits without a limit.</param>
+    /// <param name="writeJournal"><see langword="true"/> to record the deletion in the journal.</param>
+    /// <returns>A task that completes when all objects are deleted.</returns>
     protected async Task GoshujinDeleteData(DateTime forceDeleteAfter, bool writeJournal)
     {
         TObject[] array;
@@ -116,9 +148,9 @@ public abstract class RepeatableReadGoshujin<TKey, TObject, TGoshujin, TWriter> 
     }
 
     /// <summary>
-    /// Copies the primary chain to an array under the owner lock, or returns an empty array without enumeration support.
+    /// Takes the lock, and returns a copy of the primary chain.
     /// </summary>
-    /// <returns>A snapshot of primary-chain object references, or an empty array without enumeration support.</returns>
+    /// <returns>The records in the order of the primary chain. Empty if the model has no primary link.</returns>
     public TObject[] GetArray()
     {
         TObject[] array;
@@ -131,10 +163,10 @@ public abstract class RepeatableReadGoshujin<TKey, TObject, TGoshujin, TWriter> 
     }
 
     /// <summary>
-    /// Checks for a matching record under the owner lock.
+    /// Determines whether a record with the specified key exists.
     /// </summary>
-    /// <param name="key">The unique key of the record.</param>
-    /// <returns>True if the key exists or the supplied condition is satisfied; otherwise false.</returns>
+    /// <param name="key">The unique key.</param>
+    /// <returns><see langword="true"/> if the record exists, even if it is not committed yet; otherwise, <see langword="false"/>.</returns>
     public bool Contains(TKey key)
     {
         using (this.LockObject.EnterScope())
@@ -144,10 +176,10 @@ public abstract class RepeatableReadGoshujin<TKey, TObject, TGoshujin, TWriter> 
     }
 
     /// <summary>
-    /// Checks for a matching record under the owner lock.
+    /// Evaluates a condition while it holds the lock of the owner.
     /// </summary>
-    /// <param name="predicate">A condition evaluated under the owner lock.</param>
-    /// <returns>True if the key exists or the supplied condition is satisfied; otherwise false.</returns>
+    /// <param name="predicate">The condition. It receives this owner; cast it to the generated owner class to use the chains.</param>
+    /// <returns>The result of the condition.</returns>
     public bool Contains(Func<RepeatableReadGoshujin<TKey, TObject, TGoshujin, TWriter>, bool> predicate)
     {
         using (this.LockObject.EnterScope())
@@ -157,10 +189,13 @@ public abstract class RepeatableReadGoshujin<TKey, TObject, TGoshujin, TWriter> 
     }
 
     /// <summary>
-    /// Returns a matching record under the owner lock, or null if none exists.
+    /// Returns the current version of the record with the specified key.
     /// </summary>
-    /// <param name="key">The unique key of the record.</param>
-    /// <returns>The selected record, or null if no record matches.</returns>
+    /// <remarks>
+    /// The record never changes; call the method again to get a newer version. Check its <c>State</c> if you do not want to see records that are not committed yet.
+    /// </remarks>
+    /// <param name="key">The unique key.</param>
+    /// <returns>The record, or <see langword="null"/> if the key does not exist.</returns>
     public TObject? TryGet(TKey key)
     {
         using (this.LockObject.EnterScope())
@@ -170,10 +205,10 @@ public abstract class RepeatableReadGoshujin<TKey, TObject, TGoshujin, TWriter> 
     }
 
     /// <summary>
-    /// Returns a matching record under the owner lock, or null if none exists.
+    /// Selects a record while it holds the lock of the owner.
     /// </summary>
-    /// <param name="selector">A selector evaluated under the owner lock; return only an object owned by this owner.</param>
-    /// <returns>The selected record, or null if no record matches.</returns>
+    /// <param name="selector">Returns a record of this owner, or <see langword="null"/>. It receives this owner; cast it to the generated owner class to use the chains: <c>x => ((Account.GoshujinClass)x).IdChain.First</c>.</param>
+    /// <returns>The selected record, or <see langword="null"/>.</returns>
     public TObject? TryGet(Func<RepeatableReadGoshujin<TKey, TObject, TGoshujin, TWriter>, TObject?> selector)
     {
         using (this.LockObject.EnterScope())
@@ -183,11 +218,15 @@ public abstract class RepeatableReadGoshujin<TKey, TObject, TGoshujin, TWriter> 
     }
 
     /// <summary>
-    /// Waits for a writer for a selected record, returning null when acquisition is unavailable.
+    /// Waits without a limit until no other writer edits the record, and returns a writer for its current version.
     /// </summary>
-    /// <param name="key">The unique key of the record.</param>
-    /// <param name="acquisitionMode">Whether to retrieve an existing record, create one, or allow either operation.</param>
-    /// <returns>A writer to dispose after use, or null if acquisition is unavailable.</returns>
+    /// <remarks>
+    /// To wait with a timeout, use <c>TryLockAsync</c>. A writer is not reentrant: a second writer of the same record waits until the first one is disposed, even in the same thread.<br/>
+    /// A record that this method creates is visible to others at once, with the state <see cref="RepeatableReadObjectState.Created"/>. It is removed again if the writer is disposed without a commit.
+    /// </remarks>
+    /// <param name="key">The unique key.</param>
+    /// <param name="acquisitionMode">Specifies whether to get an existing record, create a record, or both.</param>
+    /// <returns>A writer, which must be disposed, or <see langword="null"/> if the mode does not allow the operation, for example because the key does not exist, or the owner is not valid.</returns>
     public TWriter? TryLock(TKey key, AcquisitionMode acquisitionMode = AcquisitionMode.GetOnly)
     {
         var count = 0;
@@ -218,30 +257,43 @@ public abstract class RepeatableReadGoshujin<TKey, TObject, TGoshujin, TWriter> 
     }
 
     /// <summary>
-    /// Asynchronously acquires a writer, returning null on timeout or unavailable acquisition. Cancellation while waiting propagates to the caller.
+    /// Waits up to <see cref="ValueLinkSettings.LockTimeout"/> until no other writer edits the record, and returns a writer for its current version.
     /// </summary>
-    /// <param name="key">The unique key of the record.</param>
-    /// <param name="acquisitionMode">Whether to retrieve an existing record, create one, or allow either operation.</param>
-    /// <returns>A task yielding a disposable writer, or null on timeout or unavailable acquisition.</returns>
+    /// <remarks>
+    /// A writer is not reentrant: a second writer of the same record waits until the first one is disposed.<br/>
+    /// A record that this method creates is visible to others at once, with the state <see cref="RepeatableReadObjectState.Created"/>. It is removed again if the writer is disposed without a commit.
+    /// </remarks>
+    /// <param name="key">The unique key.</param>
+    /// <param name="acquisitionMode">Specifies whether to get an existing record, create a record, or both.</param>
+    /// <returns>A writer, which must be disposed, or <see langword="null"/> if the wait timed out, the mode does not allow the operation, for example because the key does not exist, or the owner is not valid.</returns>
     public ValueTask<TWriter?> TryLockAsync(TKey key, AcquisitionMode acquisitionMode = AcquisitionMode.GetOnly) => this.TryLockAsync(key, ValueLinkSettings.LockTimeoutInMilliseconds, default, acquisitionMode);
 
     /// <summary>
-    /// Asynchronously acquires a writer, returning null on timeout or unavailable acquisition. Cancellation while waiting propagates to the caller.
+    /// Waits until no other writer edits the record, and returns a writer for its current version.
     /// </summary>
-    /// <param name="key">The unique key of the record.</param>
-    /// <param name="millisecondsTimeout">The writer-wait timeout in milliseconds, or -1 to wait indefinitely.</param>
-    /// <param name="acquisitionMode">Whether to retrieve an existing record, create one, or allow either operation.</param>
-    /// <returns>A task yielding a disposable writer, or null on timeout or unavailable acquisition.</returns>
+    /// <remarks>
+    /// A writer is not reentrant: a second writer of the same record waits until the first one is disposed.<br/>
+    /// A record that this method creates is visible to others at once, with the state <see cref="RepeatableReadObjectState.Created"/>. It is removed again if the writer is disposed without a commit.
+    /// </remarks>
+    /// <param name="key">The unique key.</param>
+    /// <param name="millisecondsTimeout">The maximum time to wait in milliseconds. -1 waits without a limit.</param>
+    /// <param name="acquisitionMode">Specifies whether to get an existing record, create a record, or both.</param>
+    /// <returns>A writer, which must be disposed, or <see langword="null"/> if the wait timed out, the mode does not allow the operation, for example because the key does not exist, or the owner is not valid.</returns>
     public ValueTask<TWriter?> TryLockAsync(TKey key, int millisecondsTimeout, AcquisitionMode acquisitionMode = AcquisitionMode.GetOnly) => this.TryLockAsync(key, millisecondsTimeout, default, acquisitionMode);
 
     /// <summary>
-    /// Asynchronously acquires a writer, returning null on timeout or unavailable acquisition. Cancellation while waiting propagates to the caller.
+    /// Waits until no other writer edits the record, and returns a writer for its current version.
     /// </summary>
-    /// <param name="key">The unique key of the record.</param>
-    /// <param name="millisecondsTimeout">The writer-wait timeout in milliseconds, or -1 to wait indefinitely.</param>
-    /// <param name="cancellationToken">The cancellation token to observe while waiting.</param>
-    /// <param name="acquisitionMode">Whether to retrieve an existing record, create one, or allow either operation.</param>
-    /// <returns>A task yielding a disposable writer, or null on timeout or unavailable acquisition.</returns>
+    /// <remarks>
+    /// A writer is not reentrant: a second writer of the same record waits until the first one is disposed.<br/>
+    /// A record that this method creates is visible to others at once, with the state <see cref="RepeatableReadObjectState.Created"/>. It is removed again if the writer is disposed without a commit.
+    /// </remarks>
+    /// <param name="key">The unique key.</param>
+    /// <param name="millisecondsTimeout">The maximum time to wait in milliseconds. -1 waits without a limit.</param>
+    /// <param name="cancellationToken">A token that cancels the wait.</param>
+    /// <param name="acquisitionMode">Specifies whether to get an existing record, create a record, or both.</param>
+    /// <returns>A writer, which must be disposed, or <see langword="null"/> if the wait timed out, the mode does not allow the operation, for example because the key does not exist, or the owner is not valid.</returns>
+    /// <exception cref="OperationCanceledException">The wait was canceled.</exception>
     public async ValueTask<TWriter?> TryLockAsync(TKey key, int millisecondsTimeout, CancellationToken cancellationToken, AcquisitionMode acquisitionMode = AcquisitionMode.GetOnly)
     {
         var count = 0;
@@ -350,10 +402,14 @@ public abstract class RepeatableReadGoshujin<TKey, TObject, TGoshujin, TWriter> 
     }
 
     /// <summary>
-    /// Waits for a writer for a selected record, returning null when acquisition is unavailable.
+    /// Waits without a limit until no other writer edits the record, and returns a writer for its current version.
     /// </summary>
-    /// <param name="selector">A selector evaluated under the owner lock; return only an object owned by this owner.</param>
-    /// <returns>A writer to dispose after use, or null if acquisition is unavailable.</returns>
+    /// <remarks>
+    /// To wait with a timeout, use <c>TryLockAsync</c>. A writer is not reentrant: a second writer of the same record waits until the first one is disposed, even in the same thread.
+    /// </remarks>
+    /// <param name="selector">Returns a record of this owner, or <see langword="null"/>, while the lock of the owner is held. It receives this owner; cast it to the generated owner class to use the chains.
+    /// It is called again if the selected record changed during the wait.</param>
+    /// <returns>A writer, which must be disposed, or <see langword="null"/> if the selector returned no record, or the owner is not valid.</returns>
     public TWriter? TryLock(Func<RepeatableReadGoshujin<TKey, TObject, TGoshujin, TWriter>, TObject?> selector)
     {
         var count = 0;
@@ -380,27 +436,40 @@ public abstract class RepeatableReadGoshujin<TKey, TObject, TGoshujin, TWriter> 
     }
 
     /// <summary>
-    /// Asynchronously acquires a writer, returning null on timeout or unavailable acquisition. Cancellation while waiting propagates to the caller.
+    /// Waits up to <see cref="ValueLinkSettings.LockTimeout"/> until no other writer edits the record, and returns a writer for its current version.
     /// </summary>
-    /// <param name="selector">A selector evaluated under the owner lock; return only an object owned by this owner.</param>
-    /// <returns>A task yielding a disposable writer, or null on timeout or unavailable acquisition.</returns>
+    /// <remarks>
+    /// A writer is not reentrant: a second writer of the same record waits until the first one is disposed.
+    /// </remarks>
+    /// <param name="selector">Returns a record of this owner, or <see langword="null"/>, while the lock of the owner is held. It receives this owner; cast it to the generated owner class to use the chains.
+    /// It is called again if the selected record changed during the wait.</param>
+    /// <returns>A writer, which must be disposed, or <see langword="null"/> if the wait timed out, the selector returned no record, or the owner is not valid.</returns>
     public ValueTask<TWriter?> TryLockAsync(Func<RepeatableReadGoshujin<TKey, TObject, TGoshujin, TWriter>, TObject?> selector) => this.TryLockAsync(selector, ValueLinkSettings.LockTimeoutInMilliseconds, default);
 
     /// <summary>
-    /// Asynchronously acquires a writer, returning null on timeout or unavailable acquisition. Cancellation while waiting propagates to the caller.
+    /// Waits until no other writer edits the record, and returns a writer for its current version.
     /// </summary>
-    /// <param name="selector">A selector evaluated under the owner lock; return only an object owned by this owner.</param>
-    /// <param name="millisecondsTimeout">The writer-wait timeout in milliseconds, or -1 to wait indefinitely.</param>
-    /// <returns>A task yielding a disposable writer, or null on timeout or unavailable acquisition.</returns>
+    /// <remarks>
+    /// A writer is not reentrant: a second writer of the same record waits until the first one is disposed.
+    /// </remarks>
+    /// <param name="selector">Returns a record of this owner, or <see langword="null"/>, while the lock of the owner is held. It receives this owner; cast it to the generated owner class to use the chains.
+    /// It is called again if the selected record changed during the wait.</param>
+    /// <param name="millisecondsTimeout">The maximum time to wait in milliseconds. -1 waits without a limit.</param>
+    /// <returns>A writer, which must be disposed, or <see langword="null"/> if the wait timed out, the selector returned no record, or the owner is not valid.</returns>
     public ValueTask<TWriter?> TryLockAsync(Func<RepeatableReadGoshujin<TKey, TObject, TGoshujin, TWriter>, TObject?> selector, int millisecondsTimeout) => this.TryLockAsync(selector, millisecondsTimeout, default);
 
     /// <summary>
-    /// Asynchronously acquires a writer, returning null on timeout or unavailable acquisition. Cancellation while waiting propagates to the caller.
+    /// Waits until no other writer edits the record, and returns a writer for its current version.
     /// </summary>
-    /// <param name="selector">A selector evaluated under the owner lock; return only an object owned by this owner.</param>
-    /// <param name="millisecondsTimeout">The writer-wait timeout in milliseconds, or -1 to wait indefinitely.</param>
-    /// <param name="cancellationToken">The cancellation token to observe while waiting.</param>
-    /// <returns>A task yielding a disposable writer, or null on timeout or unavailable acquisition.</returns>
+    /// <remarks>
+    /// A writer is not reentrant: a second writer of the same record waits until the first one is disposed.
+    /// </remarks>
+    /// <param name="selector">Returns a record of this owner, or <see langword="null"/>, while the lock of the owner is held. It receives this owner; cast it to the generated owner class to use the chains.
+    /// It is called again if the selected record changed during the wait.</param>
+    /// <param name="millisecondsTimeout">The maximum time to wait in milliseconds. -1 waits without a limit.</param>
+    /// <param name="cancellationToken">A token that cancels the wait.</param>
+    /// <returns>A writer, which must be disposed, or <see langword="null"/> if the wait timed out, the selector returned no record, or the owner is not valid.</returns>
+    /// <exception cref="OperationCanceledException">The wait was canceled.</exception>
     public async ValueTask<TWriter?> TryLockAsync(Func<RepeatableReadGoshujin<TKey, TObject, TGoshujin, TWriter>, TObject?> selector, int millisecondsTimeout, CancellationToken cancellationToken)
     {
         var count = 0;

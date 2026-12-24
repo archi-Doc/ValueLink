@@ -11,35 +11,38 @@ using Arc.Collections;
 namespace ValueLink;
 
 /// <summary>
-/// Indexes owned objects by key in a hash table, allowing duplicate keys.
+/// A chain that finds the objects of an owner by key in a hash table. <see cref="ChainType.Unordered"/> creates it.
 /// </summary>
-/// <typeparam name="TKey">The type of keys in the collection.</typeparam>
-/// <typeparam name="TObj">The type of objects in the collection.</typeparam>
+/// <typeparam name="TKey">The type of the key, which is compared with <see cref="EqualityComparer{T}.Default"/>.</typeparam>
+/// <typeparam name="TObj">The type of the objects.</typeparam>
 /// <remarks>
-/// Lookup and updates are expected O(1); collisions and resizing can take O(n). The chain does not provide synchronization.
+/// Adding, removing, and finding an object are expected O(1) operations.<br/>
+/// Duplicate keys and <see langword="null"/> keys are allowed. The order of enumeration is not defined.<br/>
+/// The methods change only this chain: a removed object stays in the other chains and keeps its owner. To remove an object completely, call <c>Remove</c> of the owner.<br/>
+/// Do not change the chain while you enumerate it. The chain is not thread-safe: if the owner has a lock, hold it while you use the chain.
 /// </remarks>
 public class UnorderedChain<TKey, TObj> : IReadOnlyCollection<TObj>, ICollection
 {
     /// <summary>
-    /// Returns the owner of an object.
+    /// Returns the owner of an object. For generated code.
     /// </summary>
-    /// <param name="obj">The object whose link or owner is requested.</param>
-    /// <returns>The object's owner, or null when unowned.</returns>
+    /// <param name="obj">The object.</param>
+    /// <returns>The owner, or <see langword="null"/> if the object has no owner.</returns>
     public delegate IGoshujin? ObjectToGoshujinDelegate(TObj obj);
 
     /// <summary>
-    /// Returns a reference to an object's link for this chain.
+    /// Returns a reference to the link of an object in this chain. For generated code.
     /// </summary>
-    /// <param name="obj">The object whose link or owner is requested.</param>
-    /// <returns>A reference to the object's link for this chain.</returns>
+    /// <param name="obj">The object.</param>
+    /// <returns>A reference to the link.</returns>
     public delegate ref Link ObjectToLinkDelegate(TObj obj);
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="UnorderedChain{TKey, TObj}"/> class.
+    /// Initializes a new instance of the <see cref="UnorderedChain{TKey, TObj}"/> class. For generated code: create an owner, which contains its chains, instead.
     /// </summary>
-    /// <param name="goshujin">The instance of Goshujin.</param>
-    /// <param name="objectToGoshujin">A delegate that returns an object's owner.</param>
-    /// <param name="objectToLink">A delegate that returns a reference to this chain's link.</param>
+    /// <param name="goshujin">The owner of the chain.</param>
+    /// <param name="objectToGoshujin">Returns the owner of an object.</param>
+    /// <param name="objectToLink">Returns a reference to the link of an object in this chain.</param>
     public UnorderedChain(IGoshujin goshujin, ObjectToGoshujinDelegate objectToGoshujin, ObjectToLinkDelegate objectToLink)
     {
         this.goshujin = goshujin;
@@ -48,10 +51,16 @@ public class UnorderedChain<TKey, TObj> : IReadOnlyCollection<TObj>, ICollection
     }
 
     /// <summary>
-    /// Adds an object or updates the key of its existing link.
+    /// Adds an object with the specified key. If the object is already in the chain, changes its key.
     /// </summary>
-    /// <param name="key">The key of the object to add.</param>
+    /// <remarks>
+    /// The generated code calls this method when an object gets an owner, and when its value property changes. Call it yourself only for an object that is not linked automatically
+    /// (<see cref="LinkAttribute.AutoLink"/>), or to return an object to the chain. Pass the current value of the linked member as the key.<br/>
+    /// Expected O(1) operation.
+    /// </remarks>
+    /// <param name="key">The key.</param>
     /// <param name="obj">The object to add.</param>
+    /// <exception cref="UnmatchedGoshujinException">The object does not belong to the owner of this chain.</exception>
     public void Add(TKey key, TObj obj)
     {
         if (this.objectToGoshujin(obj) != this.goshujin)
@@ -73,11 +82,16 @@ public class UnorderedChain<TKey, TObj> : IReadOnlyCollection<TObj>, ICollection
     }
 
     /// <summary>
-    /// Adds an object or updates the key of its existing link.
+    /// Adds an object with the specified key and link. If the link is already in the chain, changes its key.
     /// </summary>
-    /// <param name="key">The key of the object to add.</param>
+    /// <remarks>
+    /// For generated code, and for chains that are shared with <see cref="LinkAttribute.UnsafeTargetChain"/>.<br/>
+    /// Expected O(1) operation.
+    /// </remarks>
+    /// <param name="key">The key.</param>
     /// <param name="obj">The object to add.</param>
-    /// <param name="link">The reference to a link that holds node information in the chain.</param>
+    /// <param name="link">The link of the object to use.</param>
+    /// <exception cref="UnmatchedGoshujinException">The object does not belong to the owner of this chain.</exception>
     public void Add(TKey key, TObj obj, ref Link link)
     {
         if (this.objectToGoshujin(obj) != this.goshujin)
@@ -97,10 +111,14 @@ public class UnorderedChain<TKey, TObj> : IReadOnlyCollection<TObj>, ICollection
     }
 
     /// <summary>
-    /// Removes the specified object from the chain in expected O(1) time.
+    /// Removes an object from this chain. It stays in the other chains and keeps its owner.
     /// </summary>
-    /// <param name="obj">The object to remove from the chain. </param>
-    /// <returns>true if item is successfully removed.</returns>
+    /// <remarks>
+    /// Expected O(1) operation.
+    /// </remarks>
+    /// <param name="obj">The object to remove.</param>
+    /// <returns><see langword="true"/> if the object was removed; <see langword="false"/> if it was not in the chain.</returns>
+    /// <exception cref="UnmatchedGoshujinException">The object does not belong to the owner of this chain.</exception>
     public bool Remove(TObj obj)
     {
         if (this.objectToGoshujin(obj) != this.goshujin)
@@ -122,11 +140,16 @@ public class UnorderedChain<TKey, TObj> : IReadOnlyCollection<TObj>, ICollection
     }
 
     /// <summary>
-    /// Removes the specified object from the chain in expected O(1) time.
+    /// Removes the specified link of an object from this chain.
     /// </summary>
-    /// <param name="obj">The object to remove from the chain. </param>
-    /// <param name="link">The reference to a link that holds node information in the chain.</param>
-    /// <returns>true if item is successfully removed.</returns>
+    /// <remarks>
+    /// For generated code, and for chains that are shared with <see cref="LinkAttribute.UnsafeTargetChain"/>.<br/>
+    /// Expected O(1) operation.
+    /// </remarks>
+    /// <param name="obj">The object to remove.</param>
+    /// <param name="link">The link of the object to use.</param>
+    /// <returns><see langword="true"/> if the link was removed; <see langword="false"/> if it was not in the chain.</returns>
+    /// <exception cref="UnmatchedGoshujinException">The object does not belong to the owner of this chain.</exception>
     public bool Remove(TObj obj, ref Link link)
     {
         if (this.objectToGoshujin(obj) != this.goshujin)
@@ -147,13 +170,14 @@ public class UnorderedChain<TKey, TObj> : IReadOnlyCollection<TObj>, ICollection
     }
 
     /// <summary>
-    /// Replaces the instance stored in an existing link without changing ownership.
+    /// Replaces an object with another instance at the same place in the chain. For generated code.
     /// </summary>
     /// <remarks>
-    /// For generated copy-on-write updates. The replacement must already carry the correct owner and copied link state.
+    /// The new instance must already have the same owner and a copy of the link. The method does nothing if the previous instance is not in the chain.
     /// </remarks>
-    /// <param name="previousInstance">The instance currently stored in the chain.</param>
-    /// <param name="newInstance">The replacement instance with the required owner and link state.</param>
+    /// <param name="previousInstance">The object to replace.</param>
+    /// <param name="newInstance">The instance that takes its place.</param>
+    /// <exception cref="UnmatchedGoshujinException">The previous instance does not belong to the owner of this chain.</exception>
     public void UnsafeReplaceInstance(TObj previousInstance, TObj newInstance)
     {
         if (this.objectToGoshujin(previousInstance) != this.goshujin)
@@ -169,25 +193,25 @@ public class UnorderedChain<TKey, TObj> : IReadOnlyCollection<TObj>, ICollection
     }
 
     /// <summary>
-    /// Returns the backing node array and its used index limit.
+    /// Returns the internal nodes of the hash table, for special low-level code.
     /// </summary>
     /// <remarks>
-    /// For internal traversal only; the array may contain unused slots and is invalidated by resizing.
+    /// The array can contain unused nodes, and any change of the chain can replace it. Enumerate the chain instead whenever possible.
     /// </remarks>
-    /// <returns>The backing array and exclusive upper index for used slots.</returns>
+    /// <returns>The array of nodes, and the index after the last node in use.</returns>
     public (UnorderedMap<TKey, TObj>.Node[] Nodes, int EndIndex) UnsafeGetNodes()
         => this.chain.UnsafeGetNodes();
 
     /// <summary>
-    /// Gets the number of objects currently linked to this chain.
+    /// Gets the number of objects in this chain.
     /// </summary>
     public int Count => this.chain.Count;
 
     /// <summary>
-    /// Gets the first object with the specified key, or default if none exists.
+    /// Gets the first object with the specified key, or <see langword="null"/> if there is none. The same as <see cref="FindFirst(TKey)"/>.
     /// </summary>
-    /// <param name="key">The key to look up.</param>
-    /// <returns>The first matching object, or default if none exists.</returns>
+    /// <param name="key">The key to find.</param>
+    /// <returns>The object, or <see langword="null"/> if no object has the key.</returns>
     public TObj? this[TKey key]
     {
         get
@@ -198,10 +222,14 @@ public class UnorderedChain<TKey, TObj> : IReadOnlyCollection<TObj>, ICollection
     }
 
     /// <summary>
-    /// Returns the first object with the specified key, or default if none exists.
+    /// Finds an object by its key.
     /// </summary>
-    /// <param name="key">The key to look up.</param>
-    /// <returns>The first matching object, or default if none exists.</returns>
+    /// <remarks>
+    /// Of several objects with the key, returns any one. Use <see cref="Enumerate(TKey)"/> to get all of them.<br/>
+    /// Expected O(1) operation.
+    /// </remarks>
+    /// <param name="key">The key to find.</param>
+    /// <returns>The object, or <see langword="null"/> if no object has the key.</returns>
     public TObj? FindFirst(TKey key)
     {
         this.chain.TryGetValue(key, out var value);
@@ -209,40 +237,50 @@ public class UnorderedChain<TKey, TObj> : IReadOnlyCollection<TObj>, ICollection
     }
 
     /// <summary>
-    /// Enumerates elements with the specified key, without allocation when used directly in a foreach statement.
+    /// Returns all objects with the specified key, in no particular order.
     /// </summary>
-    /// <param name="key">The key to search in a collection.</param>
-    /// <returns>The elements with the specified key.</returns>
+    /// <remarks>
+    /// A <see langword="foreach"/> statement over the result does not allocate.
+    /// </remarks>
+    /// <param name="key">The key to find.</param>
+    /// <returns>The objects with the key. Empty if there are none.</returns>
     public UnorderedMap<TKey, TObj>.MatchedValueEnumerable Enumerate(TKey? key) => this.chain.EnumerateValues(key);
 
     /// <summary>
-    /// Gets the keys in chain enumeration order, including duplicates.
+    /// Gets the keys of all objects, in no particular order. A key of several objects appears several times.
     /// </summary>
     public UnorderedMap<TKey, TObj>.KeyEnumerable Keys => this.chain.Keys;
 
     /// <summary>
-    /// Gets the objects in chain enumeration order.
+    /// Gets all objects, in no particular order. The same as enumerating the chain itself.
     /// </summary>
     public UnorderedMap<TKey, TObj>.ValueEnumerable Objects => this.chain.Values;
 
     /// <summary>
-    /// Gets the key-object pairs in chain enumeration order.
+    /// Gets all pairs of a key and its object, in no particular order. The enumeration allocates an enumerator.
     /// </summary>
     public IEnumerable<KeyValuePair<TKey, TObj>> KeyObjectPairs => this.chain;
 
     /// <summary>
-    /// Determines whether the chain contains the key in expected O(1) time.
+    /// Determines whether an object with the specified key is in the chain.
     /// </summary>
-    /// <param name="key">The key to locate in the chain.</param>
-    /// <returns>true if the chain contains an element with the key; otherwise, false.</returns>
+    /// <remarks>
+    /// Expected O(1) operation.
+    /// </remarks>
+    /// <param name="key">The key to find.</param>
+    /// <returns><see langword="true"/> if an object has the key; otherwise, <see langword="false"/>.</returns>
     public bool ContainsKey(TKey key) => this.chain.ContainsKey(key);
 
     /// <summary>
-    /// Gets the object associated with the specified key.
+    /// Finds an object by its key.
     /// </summary>
-    /// <param name="key">The key whose value to get.</param>
-    /// <param name="obj">When this method returns, the value associated with the specified key, if the key is found.</param>
-    /// <returns>true if the chain contains an element with the key; otherwise, false.</returns>
+    /// <remarks>
+    /// Of several objects with the key, returns any one.<br/>
+    /// Expected O(1) operation.
+    /// </remarks>
+    /// <param name="key">The key to find.</param>
+    /// <param name="obj">The object, or <see langword="null"/> if no object has the key.</param>
+    /// <returns><see langword="true"/> if an object has the key; otherwise, <see langword="false"/>.</returns>
     public bool TryGetValue(TKey key, [MaybeNullWhen(false)] out TObj obj) => this.chain.TryGetValue(key, out obj);
 
     private IGoshujin goshujin;
@@ -251,17 +289,20 @@ public class UnorderedChain<TKey, TObj> : IReadOnlyCollection<TObj>, ICollection
     private UnorderedMap<TKey, TObj> chain = new(true);
 
     /// <summary>
-    /// Represents a link structure that holds node information for an object in the <see cref="UnorderedChain{TKey, TObj}"/>.
+    /// The position of an object in an <see cref="UnorderedChain{TKey, TObj}"/>. Each object has one link for each chain, such as <c>obj.IdLink</c>.
     /// </summary>
+    /// <remarks>
+    /// Only the methods of the chain change it; do not copy or assign it.
+    /// </remarks>
     public struct Link : ILink<TObj>
     {
         /// <summary>
-        /// Gets a value indicating whether the object is currently linked to this chain.
+        /// Gets a value indicating whether the object is in the chain.
         /// </summary>
         public bool IsLinked => this.RawIndex > 0;
 
         /// <summary>
-        /// Gets the index of the node in the chain.
+        /// Gets the index of the object in the internal nodes of the hash table, or -1 if the object is not in the chain.
         /// </summary>
         public int NodeIndex
         {
@@ -285,12 +326,12 @@ public class UnorderedChain<TKey, TObj> : IReadOnlyCollection<TObj>, ICollection
     #region ICollection
 
     /// <summary>
-    /// Gets a value indicating whether the collection is read-only.
+    /// Gets a value indicating whether the chain is read-only. Always <see langword="false"/>.
     /// </summary>
     public bool IsReadOnly => false;
 
     /// <summary>
-    /// Unlinks all objects from this chain while preserving their owner references.
+    /// Removes all objects from this chain. They stay in the other chains and keep their owner.
     /// </summary>
     public void Clear()
     {
@@ -313,20 +354,20 @@ public class UnorderedChain<TKey, TObj> : IReadOnlyCollection<TObj>, ICollection
     #endregion
 
     /// <summary>
-    /// Returns an enumerator over the objects in this chain.
+    /// Returns an enumerator for the objects in this chain, in no particular order.
     /// </summary>
-    /// <returns>An enumerator over linked objects in chain order.</returns>
+    /// <returns>The enumerator. It does not allocate.</returns>
     public UnorderedMap<TKey, TObj>.ValueEnumerable.Enumerator GetEnumerator() => this.chain.Values.GetEnumerator();
 
     /// <summary>
-    /// Returns an enumerator over the objects in this chain.
+    /// Returns an enumerator for the objects in this chain, in no particular order.
     /// </summary>
-    /// <returns>An enumerator over linked objects in chain order.</returns>
+    /// <returns>The enumerator.</returns>
     IEnumerator<TObj> IEnumerable<TObj>.GetEnumerator() => this.chain.Values.GetEnumerator();
 
     /// <summary>
-    /// Returns an enumerator over the objects in this chain.
+    /// Returns an enumerator for the objects in this chain, in no particular order.
     /// </summary>
-    /// <returns>An enumerator over linked objects in chain order.</returns>
+    /// <returns>The enumerator.</returns>
     IEnumerator IEnumerable.GetEnumerator() => this.chain.Values.GetEnumerator();
 }

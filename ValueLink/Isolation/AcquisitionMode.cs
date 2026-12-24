@@ -3,28 +3,27 @@
 namespace ValueLink;
 
 /// <summary>
-/// Selects whether acquisition retrieves existing data or creates new data.
+/// Specifies whether <c>TryLock</c> gets an existing object, creates an object, or both.
 /// </summary>
 public enum AcquisitionMode
 {
     /// <summary>
-    /// Retrieves existing data and fails when it is absent.
+    /// Gets an existing object. Fails if the key does not exist.
     /// </summary>
     GetOnly,
 
     /// <summary>
-    /// Retrieves existing data or creates it when absent.
+    /// Gets an existing object, or creates one if the key does not exist.
     /// </summary>
     GetOrCreate,
 
     /// <summary>
-    /// Creates new data and fails when it already exists.
+    /// Creates an object. Fails if the key already exists.
     /// </summary>
     CreateOnly,
 
     /// <summary>
-    /// Requests existing data while allowing adapter-specific state checks to be skipped.
-    /// Does not bypass missing data or an invalid owner.
+    /// The same as <see cref="GetOnly"/>, but also locks data with the flag <see cref="DataControlState.NotLockable"/>, if the adapter of a <see cref="IsolationLevel.ReadCommitted"/> model supports it.
     /// </summary>
     GetOnlyIgnoreState,
 }

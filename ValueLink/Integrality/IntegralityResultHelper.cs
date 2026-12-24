@@ -7,7 +7,7 @@ using Arc.Collections;
 namespace ValueLink.Integrality;
 
 /// <summary>
-/// Encodes shared status responses and distinguishes them from protocol payloads.
+/// Creates and reads responses that contain only a result. Useful to answer a request without an owner.
 /// </summary>
 public static class IntegralityResultHelper
 {
@@ -27,10 +27,10 @@ public static class IntegralityResultHelper
     }
 
     /// <summary>
-    /// Parses the result encoded in a response buffer.
+    /// Determines whether a response contains data or only a result.
     /// </summary>
-    /// <param name="rentedMemory">The response buffer: empty is invalid, a single byte is a status response, and anything longer is a protocol payload.</param>
-    /// <param name="result">Receives <see cref="IntegralityResult.Success"/> for a payload, the encoded status for a single byte, or <see cref="IntegralityResult.InvalidData"/> for an empty buffer.</param>
+    /// <param name="rentedMemory">The response.</param>
+    /// <param name="result"><see cref="IntegralityResult.Success"/> if the response contains data, <see cref="IntegralityResult.InvalidData"/> if it is empty, or the result that its single byte contains.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void ParseResult(BytePool.RentedMemory rentedMemory, out IntegralityResult result)
     {
@@ -49,12 +49,12 @@ public static class IntegralityResultHelper
     }
 
     /// <summary>
-    /// A shared single-byte response that encodes <see cref="IntegralityResult.Incomplete"/>.
+    /// A response that ends the run with <see cref="IntegralityResult.Incomplete"/>.
     /// </summary>
     public static readonly BytePool.RentedMemory IncompleteMemory;
 
     /// <summary>
-    /// A shared single-byte response that encodes <see cref="IntegralityResult.InvalidData"/>.
+    /// A response that ends the run with <see cref="IntegralityResult.InvalidData"/>. Return it, for example, if the source owner does not exist.
     /// </summary>
     public static readonly BytePool.RentedMemory InvalidDataMemory;
 
