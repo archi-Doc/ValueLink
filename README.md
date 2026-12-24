@@ -18,7 +18,7 @@ This document and the API use the following terms:
 | **Primary link** | The link whose chain contains every object of the owner. It provides `Count`, `foreach`, and the serialization order. |
 | **Unique link** | The link whose key identifies an object. The keyed isolation levels, journaling, and synchronization need it. |
 
-An introduction in Japanese is available [here](https://github.com/archi-Doc/ValueLink/blob/main/doc/README.jp.md). It uses property names of an earlier version; this document describes the current one.
+This document is also available in [Japanese](https://github.com/archi-Doc/ValueLink/blob/main/doc/README.jp.md).
 
 ## Contents
 
