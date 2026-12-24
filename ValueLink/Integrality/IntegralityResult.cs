@@ -5,27 +5,27 @@
 namespace ValueLink.Integrality;
 
 /// <summary>
-/// Represents the result of an integrality operation.
+/// The result of a synchronization with <see cref="Integrality{TGoshujin, TObject}"/>.
 /// </summary>
 public enum IntegralityResult : byte
 {
     /// <summary>
-    /// The integration was successful.
+    /// Both owners have the same hash, or the single object was added.
     /// </summary>
     Success,
 
     /// <summary>
-    /// The integration operation is incomplete due to insufficient or inconsistent data.
+    /// Differences remain. For example, there were too many or too large objects for one run, an object was rejected, or an owner changed during the run. You can run the synchronization again.
     /// </summary>
     Incomplete,
 
     /// <summary>
-    /// The provided data was not integrated because it is broken, does not pass validation, or is outdated.
+    /// A request or response is not valid, or <see cref="Integrality{TGoshujin, TObject}.Validate"/> rejected the single object.
     /// </summary>
     InvalidData,
 
     /// <summary>
-    /// The operation failed because the object limit was reached.
+    /// The owner already contains <see cref="Integrality{TGoshujin, TObject}.MaxItems"/> objects. Only the result of <see cref="Integrality{TGoshujin, TObject}.IntegrateObject"/>.
     /// </summary>
     LimitExceeded,
 }

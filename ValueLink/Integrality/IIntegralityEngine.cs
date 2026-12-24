@@ -3,38 +3,36 @@
 namespace ValueLink.Integrality;
 
 /// <summary>
-/// Exposes synchronization limits and validation to generated protocol handlers.
+/// Provides the settings of <see cref="Integrality{TGoshujin, TObject}"/> to generated code.
 /// </summary>
 public interface IIntegralityEngine
 {
     /// <summary>
-    /// Gets the maximum number of items.
+    /// Gets the maximum number of objects that the source reports, and that the local owner accepts.
     /// </summary>
     int MaxItems { get; }
 
     /// <summary>
-    /// Gets a value indicating whether to remove the item if it is not found in the comparison goshujin.
+    /// Gets a value indicating whether local objects are removed if the source did not report their keys.
     /// </summary>
     bool RemoveIfItemNotFound { get; }
 
     /// <summary>
-    /// Gets the maximum byte length of an object-response packet.
+    /// Gets the maximum size of a response with objects, in bytes.
     /// </summary>
     int MaxResponseLength { get; }
 
     /// <summary>
-    /// Gets the maximum number of object-request iterations after the initial probe.
+    /// Gets the maximum number of object requests in one run.
     /// </summary>
     int MaxIterationCount { get; }
 
     /// <summary>
-    /// Validate the new item. If the method returns <see langword="true"/>, the item is added to the collection.<br/>
-    /// If an existing item with the same unique key is found, it is referenced as oldItem.<br/>
-    /// In such cases, returning <see langword="false"/> retains the oldItem; returning <see langword="true"/> replaces the oldItem with the newItem.
+    /// Decides whether a received object is added to the local owner.
     /// </summary>
-    /// <param name="goshujin">The goshujin instance.</param>
-    /// <param name="newItem">The new item.</param>
-    /// <param name="oldItem">The old item.</param>
-    /// <returns><see langword="true"/> if the validation is successful; otherwise, <see langword="false"/>.</returns>
+    /// <param name="goshujin">The local owner.</param>
+    /// <param name="newItem">The received object.</param>
+    /// <param name="oldItem">The local object with the same unique key, or <see langword="null"/> if there is none.</param>
+    /// <returns><see langword="true"/> to add the received object, which replaces the local one; <see langword="false"/> to ignore it.</returns>
     bool Validate(object goshujin, object newItem, object? oldItem);
 }

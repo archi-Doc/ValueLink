@@ -6,10 +6,16 @@ using System.Runtime.InteropServices;
 namespace ValueLink.Internal;
 
 /// <summary>
-/// Reads fixed-size byte keys used by generated name dispatch code.
+/// Reads the names of chains in serialized data. For generated code.
 /// </summary>
 public static class AutomataKey
 {
+    /// <summary>
+    /// Converts up to 8 bytes at the start of a span to a number, and removes them from the span.
+    /// </summary>
+    /// <param name="span">The bytes to read. It must not be empty.</param>
+    /// <returns>The number.</returns>
+    /// <exception cref="Exception">The span is empty.</exception>
     public static ulong GetKey(ref ReadOnlySpan<byte> span)
     {
         ulong key;

@@ -13,35 +13,39 @@ using System.Runtime.InteropServices;
 namespace ValueLink;
 
 /// <summary>
-/// Stores owned objects in an indexed collection with change notifications.
+/// A chain that keeps the objects of an owner in a list and reports its changes, for data binding. <see cref="ChainType.Observable"/> creates it.
 /// </summary>
-/// <typeparam name="T">The type of elements in the list.</typeparam>
+/// <typeparam name="T">The type of the objects.</typeparam>
 /// <remarks>
-/// Reference-type objects are matched by identity. Notifications are raised with this chain as the sender.<br/>
-/// This chain does not marshal notifications to a UI thread or provide synchronization.
+/// To subscribe, cast the chain to <see cref="INotifyCollectionChanged"/> or <see cref="INotifyPropertyChanged"/>. The chain is the sender of the events, which are raised on the thread that changes the chain,
+/// possibly while it holds the lock of the owner. The chain reports only its own changes; to report changes of a value in an object, use <see cref="LinkAttribute.AutoNotify"/>.<br/>
+/// The chain keeps the order. Adding an object to the end and access by index are O(1) operations; the others are O(n).<br/>
+/// A <see cref="INotifyCollectionChanged.CollectionChanged"/> handler can change the chain only if it is the only one; otherwise, an <see cref="InvalidOperationException"/> occurs.<br/>
+/// The methods change only this chain: a removed object stays in the other chains and keeps its owner. To remove an object completely, call <c>Remove</c> of the owner.<br/>
+/// Do not change the chain while you enumerate it. The chain is not thread-safe: if the owner has a lock, hold it while you use the chain.
 /// </remarks>
 public class ObservableChain<T> : IReadOnlyCollection<T>, ICollection, INotifyCollectionChanged, INotifyPropertyChanged
 {
     /// <summary>
-    /// Returns the owner of an object.
+    /// Returns the owner of an object. For generated code.
     /// </summary>
-    /// <param name="obj">The object whose link or owner is requested.</param>
-    /// <returns>The object's owner, or null when unowned.</returns>
+    /// <param name="obj">The object.</param>
+    /// <returns>The owner, or <see langword="null"/> if the object has no owner.</returns>
     public delegate IGoshujin? ObjectToGoshujinDelegate(T obj);
 
     /// <summary>
-    /// Returns a reference to an object's link for this chain.
+    /// Returns a reference to the link of an object in this chain. For generated code.
     /// </summary>
-    /// <param name="obj">The object whose link or owner is requested.</param>
-    /// <returns>A reference to the object's link for this chain.</returns>
+    /// <param name="obj">The object.</param>
+    /// <returns>A reference to the link.</returns>
     public delegate ref Link ObjectToLinkDelegate(T obj);
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="ObservableChain{T}"/> class (List).
+    /// Initializes a new instance of the <see cref="ObservableChain{T}"/> class. For generated code: create an owner, which contains its chains, instead.
     /// </summary>
-    /// <param name="goshujin">The instance of Goshujin.</param>
-    /// <param name="objectToGoshujin">A delegate that returns an object's owner.</param>
-    /// <param name="objectToLink">A delegate that returns a reference to this chain's link.</param>
+    /// <param name="goshujin">The owner of the chain.</param>
+    /// <param name="objectToGoshujin">Returns the owner of an object.</param>
+    /// <param name="objectToLink">Returns a reference to the link of an object in this chain.</param>
     public ObservableChain(IGoshujin goshujin, ObjectToGoshujinDelegate objectToGoshujin, ObjectToLinkDelegate objectToLink)
     {
         this.goshujin = goshujin;
@@ -50,7 +54,7 @@ public class ObservableChain<T> : IReadOnlyCollection<T>, ICollection, INotifyCo
     }
 
     /// <summary>
-    /// Gets the number of objects currently linked to this chain.
+    /// Gets the number of objects in this chain.
     /// </summary>
     public int Count => this.chain.Count;
 
@@ -81,12 +85,15 @@ public class ObservableChain<T> : IReadOnlyCollection<T>, ICollection, INotifyCo
     private event PropertyChangedEventHandler? PropertyChanged;
 
     /// <summary>
-    /// Tracks an object's membership in an observable chain.
+    /// Shows whether an object is in an <see cref="ObservableChain{T}"/>. Each object has one link for each chain, such as <c>obj.ViewLink</c>.
     /// </summary>
+    /// <remarks>
+    /// Only the methods of the chain change it; do not copy or assign it.
+    /// </remarks>
     public struct Link : ILink<T>
     {
         /// <summary>
-        /// Gets a value indicating whether the object is currently linked to this chain.
+        /// Gets a value indicating whether the object is in the chain.
         /// </summary>
         public bool IsLinked { get; internal set; }
     }
@@ -94,7 +101,7 @@ public class ObservableChain<T> : IReadOnlyCollection<T>, ICollection, INotifyCo
     #region ICollection
 
     /// <summary>
-    /// Gets a value indicating whether the collection is read-only.
+    /// Gets a value indicating whether the chain is read-only. Always <see langword="false"/>.
     /// </summary>
     public bool IsReadOnly => false;
 
@@ -110,12 +117,14 @@ public class ObservableChain<T> : IReadOnlyCollection<T>, ICollection, INotifyCo
     object ICollection.SyncRoot => this;
 
     /// <summary>
-    /// Appends an object or moves an existing object to the end.
+    /// Adds an object to the end. If the object is already in the chain, moves it to the end.
     /// </summary>
-    /// <param name="obj">The object to be added to the end of the list.</param>
     /// <remarks>
-    /// Appending an unlinked object is amortized O(1); moving an existing object is O(n).
+    /// Raises <see cref="NotifyCollectionChangedAction.Add"/>. When an object moves, raises <see cref="NotifyCollectionChangedAction.Remove"/> first.<br/>
+    /// Amortized O(1) operation, or O(n) when an object moves.
     /// </remarks>
+    /// <param name="obj">The object to add.</param>
+    /// <exception cref="UnmatchedGoshujinException">The object does not belong to the owner of this chain.</exception>
     public void Add(T obj)
     {
         if (this.objectToGoshujin(obj) != this.goshujin)
@@ -127,13 +136,14 @@ public class ObservableChain<T> : IReadOnlyCollection<T>, ICollection, INotifyCo
     }
 
     /// <summary>
-    /// Appends an object or moves an existing object to the end.
+    /// Adds an object to the end with the specified link. If the link is already in the chain, moves it to the end.
     /// </summary>
-    /// <param name="obj">The object to be added to the end of the list.</param>
-    /// <param name="link">The reference to a link that holds node information in the chain.</param>
     /// <remarks>
-    /// Appending an unlinked object is amortized O(1); moving an existing object is O(n).
+    /// For generated code, and for chains that are shared with <see cref="LinkAttribute.UnsafeTargetChain"/>.
     /// </remarks>
+    /// <param name="obj">The object to add.</param>
+    /// <param name="link">The link of the object to use.</param>
+    /// <exception cref="UnmatchedGoshujinException">The object does not belong to the owner of this chain.</exception>
     public void Add(T obj, ref Link link)
     {
         if (this.objectToGoshujin(obj) != this.goshujin)
@@ -145,7 +155,7 @@ public class ObservableChain<T> : IReadOnlyCollection<T>, ICollection, INotifyCo
     }
 
     /// <summary>
-    /// Unlinks all objects from this chain while preserving their owner references.
+    /// Removes all objects from this chain, and raises <see cref="NotifyCollectionChangedAction.Reset"/>. The objects stay in the other chains and keep their owner.
     /// </summary>
     public void Clear()
     {
@@ -164,32 +174,40 @@ public class ObservableChain<T> : IReadOnlyCollection<T>, ICollection, INotifyCo
     }
 
     /// <summary>
-    /// Determines whether an element is in the list.
-    /// <br/>O(1) operation.
+    /// Determines whether an object is in this chain.
     /// </summary>
-    /// <param name="obj">The object to locate in the list.</param>
-    /// <returns>true if <paramref name="obj"/> is found in the list.</returns>
+    /// <remarks>
+    /// O(1) operation.
+    /// </remarks>
+    /// <param name="obj">The object to find.</param>
+    /// <returns><see langword="true"/> if the object is in the chain; <see langword="false"/> if it is not, or belongs to another owner.</returns>
     public bool Contains(T obj)
         => obj is not null && this.objectToGoshujin(obj) == this.goshujin && this.objectToLink(obj).IsLinked;
 
     /// <summary>
-    /// Copies all linked objects to the destination array in enumeration order.
+    /// Copies all objects to an array, in the order of the index.
     /// </summary>
-    /// <param name="array">The one-dimensional Array that is the destination of the elements copied from list.</param>
-    /// <param name="arrayIndex">The zero-based index in array at which copying begins.</param>
+    /// <param name="array">The destination array.</param>
+    /// <param name="arrayIndex">The index in the array at which copying begins.</param>
+    /// <exception cref="ArgumentException">The array does not have enough space.</exception>
     public void CopyTo(T[] array, int arrayIndex) => this.chain.CopyTo(array, arrayIndex);
 
     /// <summary>
-    /// Copies all linked objects to the destination array in enumeration order.
+    /// Copies all objects to the beginning of an array, in the order of the index.
     /// </summary>
-    /// <param name="array">The one-dimensional Array that is the destination of the elements copied from list.</param>
+    /// <param name="array">The destination array.</param>
+    /// <exception cref="ArgumentException">The array does not have enough space.</exception>
     public void CopyTo(T[] array) => this.CopyTo(array, 0);
 
     /// <summary>
-    /// Unlinks the object and raises a removal notification in O(n) time.
+    /// Removes an object from this chain, and raises <see cref="NotifyCollectionChangedAction.Remove"/>. The object stays in the other chains and keeps its owner.
     /// </summary>
-    /// <param name="obj">The object to unlink. </param>
-    /// <returns>true if item is successfully removed.</returns>
+    /// <remarks>
+    /// O(n) operation.
+    /// </remarks>
+    /// <param name="obj">The object to remove.</param>
+    /// <returns><see langword="true"/> if the object was removed; <see langword="false"/> if it was not in the chain.</returns>
+    /// <exception cref="UnmatchedGoshujinException">The object does not belong to the owner of this chain.</exception>
     public bool Remove(T obj)
     {
         if (this.objectToGoshujin(obj) != this.goshujin)
@@ -208,11 +226,15 @@ public class ObservableChain<T> : IReadOnlyCollection<T>, ICollection, INotifyCo
     }
 
     /// <summary>
-    /// Unlinks the object and raises a removal notification in O(n) time.
+    /// Removes the specified link of an object from this chain, and raises <see cref="NotifyCollectionChangedAction.Remove"/>.
     /// </summary>
-    /// <param name="obj">The object to unlink. </param>
-    /// <param name="link">The reference to a link that holds node information in the chain.</param>
-    /// <returns>true if item is successfully removed.</returns>
+    /// <remarks>
+    /// For generated code, and for chains that are shared with <see cref="LinkAttribute.UnsafeTargetChain"/>.
+    /// </remarks>
+    /// <param name="obj">The object to remove.</param>
+    /// <param name="link">The link of the object to use.</param>
+    /// <returns><see langword="true"/> if the link was removed; <see langword="false"/> if it was not in the chain.</returns>
+    /// <exception cref="UnmatchedGoshujinException">The object does not belong to the owner of this chain.</exception>
     public bool Remove(T obj, ref Link link)
     {
         if (this.objectToGoshujin(obj) != this.goshujin)
@@ -236,13 +258,14 @@ public class ObservableChain<T> : IReadOnlyCollection<T>, ICollection, INotifyCo
     }
 
     /// <summary>
-    /// Replaces the instance stored in an existing link without changing ownership, and raises a replacement notification in O(n) time.
+    /// Replaces an object with another instance at the same place in the chain and raises a <see cref="NotifyCollectionChangedAction.Replace"/> event. For generated code.
     /// </summary>
     /// <remarks>
-    /// For generated copy-on-write updates. The replacement must have the correct owner; this method transfers only this chain's link.
+    /// The new instance must already have the same owner. The method moves the link of this chain to the new instance. The method does nothing if the previous instance is not in the chain.
     /// </remarks>
-    /// <param name="previousInstance">The instance currently stored in the chain.</param>
-    /// <param name="newInstance">The replacement instance with the required owner and link state.</param>
+    /// <param name="previousInstance">The object to replace.</param>
+    /// <param name="newInstance">The instance that takes its place.</param>
+    /// <exception cref="UnmatchedGoshujinException">The previous instance does not belong to the owner of this chain.</exception>
     public void UnsafeReplaceInstance(T previousInstance, T newInstance)
     {
         if (this.objectToGoshujin(previousInstance) != this.goshujin)
@@ -262,13 +285,16 @@ public class ObservableChain<T> : IReadOnlyCollection<T>, ICollection, INotifyCo
     #region IList
 
     /// <summary>
-    /// Gets or sets the element at the specified index.<br/>
-    /// Setting replaces the element currently at <paramref name="index"/>: the replaced object is
-    /// unlinked from the chain, and the new object takes its place (raising a Replace notification).<br/>
-    /// If the new object is already linked elsewhere in this chain it is moved, and the collection shrinks by one.
+    /// Gets or sets the object at the specified index. Setting raises <see cref="NotifyCollectionChangedAction.Replace"/>.
     /// </summary>
-    /// <param name="index">The zero-based index to look up.</param>
-    /// <returns>The element at the specified index.</returns>
+    /// <remarks>
+    /// The replaced object leaves this chain, but stays in the other chains and keeps its owner.<br/>
+    /// If the new object is already in the chain, it moves: the chain raises <see cref="NotifyCollectionChangedAction.Remove"/> first, and becomes shorter by one.
+    /// </remarks>
+    /// <param name="index">The index, from 0 to <see cref="Count"/> - 1.</param>
+    /// <returns>The object at the index.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">The index is outside the chain.</exception>
+    /// <exception cref="UnmatchedGoshujinException">The new object does not belong to the owner of this chain.</exception>
     public T this[int index]
     {
         get
@@ -312,10 +338,13 @@ public class ObservableChain<T> : IReadOnlyCollection<T>, ICollection, INotifyCo
     }
 
     /// <summary>
-    /// Returns the object's index, or -1 if it is absent or belongs to another owner.
+    /// Returns the index of an object.
     /// </summary>
-    /// <param name="obj">The object to locate in the list.</param>
-    /// <returns>The object's zero-based index, or -1 if absent.</returns>
+    /// <remarks>
+    /// O(n) operation.
+    /// </remarks>
+    /// <param name="obj">The object to find.</param>
+    /// <returns>The index, or -1 if the object is not in this chain.</returns>
     public int IndexOf(T obj)
     {
         if (!this.Contains(obj))
@@ -327,10 +356,16 @@ public class ObservableChain<T> : IReadOnlyCollection<T>, ICollection, INotifyCo
     }
 
     /// <summary>
-    /// Inserts or moves an object to the specified index in O(n) time.
+    /// Inserts an object at the specified index. If the object is already in the chain, moves it.
     /// </summary>
-    /// <param name="index">The zero-based index at which item should be inserted.</param>
+    /// <remarks>
+    /// Raises <see cref="NotifyCollectionChangedAction.Add"/>. When an object moves, raises <see cref="NotifyCollectionChangedAction.Remove"/> first; use <see cref="Move(int, int)"/> to raise a single event.<br/>
+    /// O(n) operation.
+    /// </remarks>
+    /// <param name="index">The index, from 0 to <see cref="Count"/>.</param>
     /// <param name="obj">The object to insert.</param>
+    /// <exception cref="ArgumentOutOfRangeException">The index is outside the chain.</exception>
+    /// <exception cref="UnmatchedGoshujinException">The object does not belong to the owner of this chain.</exception>
     public void Insert(int index, T obj)
     {
         if (this.objectToGoshujin(obj) != this.goshujin)
@@ -357,17 +392,24 @@ public class ObservableChain<T> : IReadOnlyCollection<T>, ICollection, INotifyCo
     }
 
     /// <summary>
-    /// Removes the element at the specified index of the list.
-    /// <br/>O(n) operation.
+    /// Removes the object at the specified index from this chain, and raises <see cref="NotifyCollectionChangedAction.Remove"/>. The object stays in the other chains and keeps its owner.
     /// </summary>
-    /// <param name="index">The zero-based index of the element to remove.</param>
+    /// <remarks>
+    /// O(n) operation.
+    /// </remarks>
+    /// <param name="index">The index, from 0 to <see cref="Count"/> - 1.</param>
+    /// <exception cref="ArgumentOutOfRangeException">The index is outside the chain.</exception>
     public void RemoveAt(int index) => this.RemoveCore(index, ref this.objectToLink(this.chain[index]));
 
     /// <summary>
-    /// Moves the object at the specified index to a new location in the collection.
+    /// Moves an object to another index, and raises <see cref="NotifyCollectionChangedAction.Move"/>. The other objects keep their order.
     /// </summary>
-    /// <param name="oldIndex">The zero-based index specifying the location of the object to be moved.</param>
-    /// <param name="newIndex">The zero-based index specifying the new location of the object.</param>
+    /// <remarks>
+    /// O(n) operation.
+    /// </remarks>
+    /// <param name="oldIndex">The current index of the object.</param>
+    /// <param name="newIndex">The index of the object after the move.</param>
+    /// <exception cref="ArgumentOutOfRangeException">An index is outside the chain.</exception>
     public void Move(int oldIndex, int newIndex)
     {
         if ((uint)oldIndex >= (uint)this.Count)
@@ -405,21 +447,21 @@ public class ObservableChain<T> : IReadOnlyCollection<T>, ICollection, INotifyCo
     #region Enumerator
 
     /// <summary>
-    /// Returns an enumerator over the objects in this chain.
+    /// Returns an enumerator for the objects in this chain, in the order of the index.
     /// </summary>
-    /// <returns>An enumerator over linked objects in chain order.</returns>
+    /// <returns>The enumerator. It does not allocate.</returns>
     public List<T>.Enumerator GetEnumerator() => this.chain.GetEnumerator();
 
     /// <summary>
-    /// Returns an enumerator over the objects in this chain.
+    /// Returns an enumerator for the objects in this chain, in the order of the index.
     /// </summary>
-    /// <returns>An enumerator over linked objects in chain order.</returns>
+    /// <returns>The enumerator.</returns>
     IEnumerator<T> IEnumerable<T>.GetEnumerator() => this.chain.GetEnumerator();
 
     /// <summary>
-    /// Returns an enumerator over the objects in this chain.
+    /// Returns an enumerator for the objects in this chain, in the order of the index.
     /// </summary>
-    /// <returns>An enumerator over linked objects in chain order.</returns>
+    /// <returns>The enumerator.</returns>
     System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => this.chain.GetEnumerator();
 
     #endregion

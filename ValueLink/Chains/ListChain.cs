@@ -9,36 +9,39 @@ using Arc.Collections;
 namespace ValueLink;
 
 /// <summary>
-/// Stores owned objects in an indexed array with constant-time removal.
+/// A chain that keeps the objects of an owner in an array, for fast access by index. <see cref="ChainType.List"/> creates it.
 /// </summary>
-/// <typeparam name="T">The type of elements in the list.</typeparam>
+/// <typeparam name="T">The type of the objects.</typeparam>
 /// <remarks>
-/// Insertion and removal can reorder other objects. Adding an existing object moves it to the end. The chain does not provide synchronization.
+/// Every operation on a single object is O(1), because the chain does not keep the order: the last object moves into the gap of a removed object,
+/// and <see cref="Insert(int, T)"/> moves the object at the index to the end. Use <see cref="LinkedListChain{T}"/> or <see cref="ObservableChain{T}"/> to keep the order.<br/>
+/// The methods change only this chain: a removed object stays in the other chains and keeps its owner. To remove an object completely, call <c>Remove</c> of the owner.<br/>
+/// Do not change the chain while you enumerate it: this is not detected, and gives wrong results. The chain is not thread-safe: if the owner has a lock, hold it while you use the chain.
 /// </remarks>
 public class ListChain<T> : IList<T>, IReadOnlyList<T>
 {
     private const int InitialCapacity = 4;
 
     /// <summary>
-    /// Returns the owner of an object.
+    /// Returns the owner of an object. For generated code.
     /// </summary>
-    /// <param name="obj">The object whose link or owner is requested.</param>
-    /// <returns>The object's owner, or null when unowned.</returns>
+    /// <param name="obj">The object.</param>
+    /// <returns>The owner, or <see langword="null"/> if the object has no owner.</returns>
     public delegate IGoshujin? ObjectToGoshujinDelegate(T obj);
 
     /// <summary>
-    /// Returns a reference to an object's link for this chain.
+    /// Returns a reference to the link of an object in this chain. For generated code.
     /// </summary>
-    /// <param name="obj">The object whose link or owner is requested.</param>
-    /// <returns>A reference to the object's link for this chain.</returns>
+    /// <param name="obj">The object.</param>
+    /// <returns>A reference to the link.</returns>
     public delegate ref Link ObjectToLinkDelegate(T obj);
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="ListChain{T}"/> class (List).
+    /// Initializes a new instance of the <see cref="ListChain{T}"/> class. For generated code: create an owner, which contains its chains, instead.
     /// </summary>
-    /// <param name="goshujin">The instance of Goshujin.</param>
-    /// <param name="objectToGoshujin">A delegate that returns an object's owner.</param>
-    /// <param name="objectToLink">A delegate that returns a reference to this chain's link.</param>
+    /// <param name="goshujin">The owner of the chain.</param>
+    /// <param name="objectToGoshujin">Returns the owner of an object.</param>
+    /// <param name="objectToLink">Returns a reference to the link of an object in this chain.</param>
     public ListChain(IGoshujin goshujin, ObjectToGoshujinDelegate objectToGoshujin, ObjectToLinkDelegate objectToLink)
     {
         this.goshujin = goshujin;
@@ -47,12 +50,12 @@ public class ListChain<T> : IList<T>, IReadOnlyList<T>
     }
 
     /// <summary>
-    /// Gets the number of objects currently linked to this chain.
+    /// Gets the number of objects in this chain.
     /// </summary>
     public int Count { get; private set; }
 
     /// <summary>
-    /// Gets the total number of elements the internal data structure can hold without resizing.
+    /// Gets the number of objects that the chain can contain without allocating a larger array.
     /// </summary>
     public int Capacity => this.array.Length;
 
@@ -62,8 +65,11 @@ public class ListChain<T> : IList<T>, IReadOnlyList<T>
     private T[] array = []; // Allocated when the first object is added.
 
     /// <summary>
-    /// Represents a link structure that maintains the position of an object within the <see cref="ListChain{T}"/>.
+    /// The position of an object in a <see cref="ListChain{T}"/>. Each object has one link for each chain, such as <c>obj.AllLink</c>.
     /// </summary>
+    /// <remarks>
+    /// Only the methods of the chain change it; do not copy or assign it.
+    /// </remarks>
     public struct Link : ILink<T>
     {
         /// <summary>
@@ -72,15 +78,13 @@ public class ListChain<T> : IList<T>, IReadOnlyList<T>
         internal int RawIndex;
 
         /// <summary>
-        /// Gets a value indicating whether the object is currently linked to this chain.
+        /// Gets a value indicating whether the object is in the chain.
         /// </summary>
-        /// <value><c>true</c> if the object is linked to the chain; otherwise, <c>false</c>.</value>
         public bool IsLinked => this.RawIndex > 0;
 
         /// <summary>
-        /// Gets the zero-based index of the object in the list.
+        /// Gets the index of the object in the chain, or -1 if the object is not in the chain.
         /// </summary>
-        /// <value>The zero-based index position of the linked object, or -1 if not linked.</value>
         public int Index
         {
             get => this.RawIndex - 1;
@@ -91,14 +95,19 @@ public class ListChain<T> : IList<T>, IReadOnlyList<T>
     #region ICollection
 
     /// <summary>
-    /// Gets a value indicating whether the collection is read-only.
+    /// Gets a value indicating whether the chain is read-only. Always <see langword="false"/>.
     /// </summary>
     public bool IsReadOnly => false;
 
     /// <summary>
-    /// Adds or moves an object to the end of the list in amortized O(1) time.
+    /// Adds an object to the end. If the object is already in the chain, moves it to the end.
     /// </summary>
-    /// <param name="obj">The object to be added to the end of the list.</param>
+    /// <remarks>
+    /// When the object moves, the last object takes its old place.<br/>
+    /// Amortized O(1) operation.
+    /// </remarks>
+    /// <param name="obj">The object to add.</param>
+    /// <exception cref="UnmatchedGoshujinException">The object does not belong to the owner of this chain.</exception>
     public void Add(T obj)
     {
         if (this.objectToGoshujin(obj) != this.goshujin)
@@ -122,10 +131,14 @@ public class ListChain<T> : IList<T>, IReadOnlyList<T>
     }
 
     /// <summary>
-    /// Adds or moves an object to the end of the list in amortized O(1) time.
+    /// Adds an object to the end with the specified link. If the link is already in the chain, moves it to the end.
     /// </summary>
-    /// <param name="obj">The object to be added to the end of the list.</param>
-    /// <param name="link">The reference to a link that holds node information in the chain.</param>
+    /// <remarks>
+    /// For generated code, and for chains that are shared with <see cref="LinkAttribute.UnsafeTargetChain"/>.
+    /// </remarks>
+    /// <param name="obj">The object to add.</param>
+    /// <param name="link">The link of the object to use.</param>
+    /// <exception cref="UnmatchedGoshujinException">The object does not belong to the owner of this chain.</exception>
     public void Add(T obj, ref Link link)
     {
         if (this.objectToGoshujin(obj) != this.goshujin)
@@ -148,7 +161,7 @@ public class ListChain<T> : IList<T>, IReadOnlyList<T>
     }
 
     /// <summary>
-    /// Unlinks all objects from this chain while preserving their owner references.
+    /// Removes all objects from this chain. They stay in the other chains and keep their owner.
     /// </summary>
     public void Clear()
     {
@@ -163,31 +176,39 @@ public class ListChain<T> : IList<T>, IReadOnlyList<T>
     }
 
     /// <summary>
-    /// Determines whether an element is in the list.
-    /// <br/>O(1) operation.
+    /// Determines whether an object is in this chain.
     /// </summary>
-    /// <param name="obj">The object to locate in the list.</param>
-    /// <returns>true if <paramref name="obj"/> is found in the list.</returns>
+    /// <remarks>
+    /// O(1) operation.
+    /// </remarks>
+    /// <param name="obj">The object to find.</param>
+    /// <returns><see langword="true"/> if the object is in the chain; <see langword="false"/> if it is not, or belongs to another owner.</returns>
     public bool Contains(T obj) => this.IndexOf(obj) >= 0;
 
     /// <summary>
-    /// Copies all linked objects to the destination array in enumeration order.
+    /// Copies all objects to an array, in the order of the index.
     /// </summary>
-    /// <param name="array">The one-dimensional Array that is the destination of the elements copied from list.</param>
-    /// <param name="arrayIndex">The zero-based index in array at which copying begins.</param>
+    /// <param name="array">The destination array.</param>
+    /// <param name="arrayIndex">The index in the array at which copying begins.</param>
+    /// <exception cref="ArgumentException">The array does not have enough space.</exception>
     public void CopyTo(T[] array, int arrayIndex) => Array.Copy(this.array, 0, array, arrayIndex, this.Count);
 
     /// <summary>
-    /// Copies all linked objects to the destination array in enumeration order.
+    /// Copies all objects to the beginning of an array, in the order of the index.
     /// </summary>
-    /// <param name="array">The one-dimensional Array that is the destination of the elements copied from list.</param>
+    /// <param name="array">The destination array.</param>
+    /// <exception cref="ArgumentException">The array does not have enough space.</exception>
     public void CopyTo(T[] array) => this.CopyTo(array, 0);
 
     /// <summary>
-    /// Unlinks the object in O(1) time, moving the last object into the vacated slot.
+    /// Removes an object from this chain, and moves the last object into its place. The removed object stays in the other chains and keeps its owner.
     /// </summary>
-    /// <param name="obj">The object to unlink. </param>
-    /// <returns>true if item is successfully removed.</returns>
+    /// <remarks>
+    /// O(1) operation.
+    /// </remarks>
+    /// <param name="obj">The object to remove.</param>
+    /// <returns><see langword="true"/> if the object was removed; <see langword="false"/> if it was not in the chain.</returns>
+    /// <exception cref="UnmatchedGoshujinException">The object does not belong to the owner of this chain.</exception>
     public bool Remove(T obj)
     {
         if (this.objectToGoshujin(obj) != this.goshujin)
@@ -207,11 +228,15 @@ public class ListChain<T> : IList<T>, IReadOnlyList<T>
     }
 
     /// <summary>
-    /// Unlinks the object in O(1) time, moving the last object into the vacated slot.
+    /// Removes the specified link of an object from this chain, and moves the last object into its place.
     /// </summary>
-    /// <param name="obj">The object to unlink. </param>
-    /// <param name="link">The reference to a link that holds node information in the chain.</param>
-    /// <returns>true if item is successfully removed.</returns>
+    /// <remarks>
+    /// For generated code, and for chains that are shared with <see cref="LinkAttribute.UnsafeTargetChain"/>.
+    /// </remarks>
+    /// <param name="obj">The object to remove.</param>
+    /// <param name="link">The link of the object to use.</param>
+    /// <returns><see langword="true"/> if the link was removed; <see langword="false"/> if it was not in the chain.</returns>
+    /// <exception cref="UnmatchedGoshujinException">The object does not belong to the owner of this chain.</exception>
     public bool Remove(T obj, ref Link link)
     {
         if (this.objectToGoshujin(obj) != this.goshujin)
@@ -230,13 +255,14 @@ public class ListChain<T> : IList<T>, IReadOnlyList<T>
     }
 
     /// <summary>
-    /// Replaces the instance stored in an existing link without changing ownership.
+    /// Replaces an object with another instance at the same place in the chain. For generated code.
     /// </summary>
     /// <remarks>
-    /// For generated copy-on-write updates. The replacement must have the correct owner; this method transfers only this chain's link.
+    /// The new instance must already have the same owner. The method moves the link of this chain to the new instance. The method does nothing if the previous instance is not in the chain.
     /// </remarks>
-    /// <param name="previousInstance">The instance currently stored in the chain.</param>
-    /// <param name="newInstance">The replacement instance with the required owner and link state.</param>
+    /// <param name="previousInstance">The object to replace.</param>
+    /// <param name="newInstance">The instance that takes its place.</param>
+    /// <exception cref="UnmatchedGoshujinException">The previous instance does not belong to the owner of this chain.</exception>
     public void UnsafeReplaceInstance(T previousInstance, T newInstance)
     {
         if (this.objectToGoshujin(previousInstance) != this.goshujin)
@@ -259,13 +285,16 @@ public class ListChain<T> : IList<T>, IReadOnlyList<T>
     #region IList
 
     /// <summary>
-    /// Gets or sets the element at the specified index.<br/>
-    /// Setting replaces the element currently at <paramref name="index"/>: the replaced object is
-    /// unlinked from the chain, and the new object takes its place.<br/>
-    /// If the new object is already linked elsewhere in this chain it is moved, and the list shrinks by one.
+    /// Gets or sets the object at the specified index. The replaced object leaves this chain, but stays in the other chains and keeps its owner.
     /// </summary>
-    /// <param name="index">The zero-based index to look up.</param>
-    /// <returns>The element at the specified index.</returns>
+    /// <remarks>
+    /// If the new object is already in the chain, it moves to the index, and the chain becomes shorter by one.<br/>
+    /// O(1) operation.
+    /// </remarks>
+    /// <param name="index">The index, from 0 to <see cref="Count"/> - 1.</param>
+    /// <returns>The object at the index.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">The index is outside the chain.</exception>
+    /// <exception cref="UnmatchedGoshujinException">The new object does not belong to the owner of this chain.</exception>
     public T this[int index]
     {
         get
@@ -315,10 +344,13 @@ public class ListChain<T> : IList<T>, IReadOnlyList<T>
     }
 
     /// <summary>
-    /// Returns the object's link index, or -1 if it is absent or belongs to another owner.
+    /// Returns the index of an object.
     /// </summary>
-    /// <param name="obj">The object to locate in the list.</param>
-    /// <returns>The object's zero-based index, or -1 if absent.</returns>
+    /// <remarks>
+    /// O(1) operation.
+    /// </remarks>
+    /// <param name="obj">The object to find.</param>
+    /// <returns>The index, or -1 if the object is not in this chain.</returns>
     public int IndexOf(T obj)
     {
         if (obj is null || this.objectToGoshujin(obj) != this.goshujin)
@@ -331,13 +363,15 @@ public class ListChain<T> : IList<T>, IReadOnlyList<T>
     }
 
     /// <summary>
-    /// Inserts or moves an object to the specified index in amortized O(1) time.
+    /// Puts an object at the specified index, and moves the object that was there to the end. If the object is already in the chain, moves it.
     /// </summary>
-    /// <param name="index">The zero-based index at which item should be inserted.</param>
-    /// <param name="obj">The object to insert.</param>
     /// <remarks>
-    /// The displaced object moves to the end. Inserting an existing object at Count moves it to the final index.
+    /// Amortized O(1) operation.
     /// </remarks>
+    /// <param name="index">The index, from 0 to <see cref="Count"/>. <see cref="Count"/> adds the object to the end.</param>
+    /// <param name="obj">The object to insert.</param>
+    /// <exception cref="ArgumentOutOfRangeException">The index is outside the chain.</exception>
+    /// <exception cref="UnmatchedGoshujinException">The object does not belong to the owner of this chain.</exception>
     public void Insert(int index, T obj)
     {
         if (this.objectToGoshujin(obj) != this.goshujin)
@@ -379,10 +413,13 @@ public class ListChain<T> : IList<T>, IReadOnlyList<T>
     }
 
     /// <summary>
-    /// Removes the element at the specified index of the list.
-    /// <br/>O(1) operation.
+    /// Removes the object at the specified index from this chain, and moves the last object into its place. The removed object stays in the other chains and keeps its owner.
     /// </summary>
-    /// <param name="index">The zero-based index of the element to remove.</param>
+    /// <remarks>
+    /// O(1) operation.
+    /// </remarks>
+    /// <param name="index">The index, from 0 to <see cref="Count"/> - 1.</param>
+    /// <exception cref="ArgumentOutOfRangeException">The index is outside the chain.</exception>
     public void RemoveAt(int index)
     {
         var obj = this[index];
@@ -397,25 +434,25 @@ public class ListChain<T> : IList<T>, IReadOnlyList<T>
     #region Enumerator
 
     /// <summary>
-    /// Returns an enumerator over the objects in this chain.
+    /// Returns an enumerator for the objects in this chain, in the order of the index.
     /// </summary>
-    /// <returns>An enumerator over linked objects in chain order.</returns>
+    /// <returns>The enumerator. It does not allocate.</returns>
     public Enumerator GetEnumerator() => new Enumerator(this.array, this.Count);
 
     /// <summary>
-    /// Returns an enumerator over the objects in this chain.
+    /// Returns an enumerator for the objects in this chain, in the order of the index.
     /// </summary>
-    /// <returns>An enumerator over linked objects in chain order.</returns>
+    /// <returns>The enumerator.</returns>
     IEnumerator<T> IEnumerable<T>.GetEnumerator() => new Enumerator(this.array, this.Count);
 
     /// <summary>
-    /// Returns an enumerator over the objects in this chain.
+    /// Returns an enumerator for the objects in this chain, in the order of the index.
     /// </summary>
-    /// <returns>An enumerator over linked objects in chain order.</returns>
+    /// <returns>The enumerator.</returns>
     IEnumerator IEnumerable.GetEnumerator() => new Enumerator(this.array, this.Count);
 
     /// <summary>
-    /// Enumerates the objects in a list chain by index.
+    /// Enumerates the objects of a <see cref="ListChain{T}"/> in the order of the index. It does not detect changes of the chain.
     /// </summary>
     public struct Enumerator : IEnumerator<T>
     {
@@ -430,10 +467,17 @@ public class ListChain<T> : IList<T>, IReadOnlyList<T>
             this.index = -1;
         }
 
+        /// <summary>
+        /// Gets the current object. Valid only after <see cref="MoveNext"/> returned <see langword="true"/>.
+        /// </summary>
         public T Current => this.array[this.index];
 
         object IEnumerator.Current => this.Current!;
 
+        /// <summary>
+        /// Moves to the next object.
+        /// </summary>
+        /// <returns><see langword="true"/> if there is a next object; <see langword="false"/> at the end.</returns>
         public bool MoveNext()
         {
             var next = this.index + 1;
@@ -446,8 +490,14 @@ public class ListChain<T> : IList<T>, IReadOnlyList<T>
             return false;
         }
 
+        /// <summary>
+        /// Moves back to the position before the first object.
+        /// </summary>
         public void Reset() => this.index = -1;
 
+        /// <summary>
+        /// Does nothing. The enumerator holds no resources.
+        /// </summary>
         public void Dispose()
         {
         }

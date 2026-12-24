@@ -3,22 +3,22 @@
 namespace ValueLink;
 
 /// <summary>
-/// Represents the state of the object.
+/// The state of a record with <see cref="IsolationLevel.RepeatableRead"/>.
 /// </summary>
 public enum RepeatableReadObjectState
 {
     /// <summary>
-    /// The object is in a valid state.
+    /// The current version of the record. This is also the state of a new record without an owner.
     /// </summary>
     Valid,
 
     /// <summary>
-    /// The object is not in a valid state because it has been removed or updated.
+    /// An old version: a writer has replaced or deleted the record. It can still be read, but no longer be edited.
     /// </summary>
     Obsolete,
 
     /// <summary>
-    /// The object has been created, but it is not in a valid state because it is before the commit.
+    /// A record that <c>TryLock</c> created, and that its writer has not committed yet. It is removed again if the writer does not commit.
     /// </summary>
     Created,
 }

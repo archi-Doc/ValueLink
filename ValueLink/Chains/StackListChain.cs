@@ -11,34 +11,37 @@ using Arc.Collections;
 namespace ValueLink;
 
 /// <summary>
-/// Stores owned objects in a linked last-in, first-out (LIFO) stack.
+/// A chain that keeps the objects of an owner in a stack: last in, first out. <see cref="ChainType.StackList"/> creates it.
 /// </summary>
-/// <typeparam name="T">Specifies the type of objects in the stack.</typeparam>
+/// <typeparam name="T">The type of the objects.</typeparam>
 /// <remarks>
-/// Enumeration follows insertion order, from the bottom to the top. The chain does not provide synchronization.
+/// All operations are O(1), including the removal of an object from the middle of the stack. An object that gets an owner is added to the top.<br/>
+/// An enumeration goes from the bottom to the top, unlike <see cref="Stack{T}"/>.<br/>
+/// The methods change only this chain: an object that you take from the stack stays in the other chains and keeps its owner. To remove an object completely, call <c>Remove</c> of the owner.<br/>
+/// Do not change the chain while you enumerate it. The chain is not thread-safe: if the owner has a lock, hold it while you use the chain.
 /// </remarks>
 public class StackListChain<T> : IReadOnlyCollection<T>, ICollection
 {
     /// <summary>
-    /// Returns the owner of an object.
+    /// Returns the owner of an object. For generated code.
     /// </summary>
-    /// <param name="obj">The object whose link or owner is requested.</param>
-    /// <returns>The object's owner, or null when unowned.</returns>
+    /// <param name="obj">The object.</param>
+    /// <returns>The owner, or <see langword="null"/> if the object has no owner.</returns>
     public delegate IGoshujin? ObjectToGoshujinDelegate(T obj);
 
     /// <summary>
-    /// Returns a reference to an object's link for this chain.
+    /// Returns a reference to the link of an object in this chain. For generated code.
     /// </summary>
-    /// <param name="obj">The object whose link or owner is requested.</param>
-    /// <returns>A reference to the object's link for this chain.</returns>
+    /// <param name="obj">The object.</param>
+    /// <returns>A reference to the link.</returns>
     public delegate ref Link ObjectToLinkDelegate(T obj);
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="StackListChain{T}"/> class (Doubly linked list).
+    /// Initializes a new instance of the <see cref="StackListChain{T}"/> class. For generated code: create an owner, which contains its chains, instead.
     /// </summary>
-    /// <param name="goshujin">The instance of Goshujin.</param>
-    /// <param name="objectToGoshujin">A delegate that returns an object's owner.</param>
-    /// <param name="objectToLink">A delegate that returns a reference to this chain's link.</param>
+    /// <param name="goshujin">The owner of the chain.</param>
+    /// <param name="objectToGoshujin">Returns the owner of an object.</param>
+    /// <param name="objectToLink">Returns a reference to the link of an object in this chain.</param>
     public StackListChain(IGoshujin goshujin, ObjectToGoshujinDelegate objectToGoshujin, ObjectToLinkDelegate objectToLink)
     {
         this.goshujin = goshujin;
@@ -47,14 +50,15 @@ public class StackListChain<T> : IReadOnlyCollection<T>, ICollection
     }
 
     /// <summary>
-    /// Gets the number of objects currently linked to this chain.
+    /// Gets the number of objects in this chain.
     /// </summary>
     public int Count => this.chain.Count;
 
     /// <summary>
-    /// Returns the object at the top of the <see cref="StackListChain{T}"/> without removing it.
+    /// Returns the object at the top of the stack, without removing it.
     /// </summary>
-    /// <returns>The object at the top of the stack.</returns>
+    /// <returns>The object at the top.</returns>
+    /// <exception cref="InvalidOperationException">The stack is empty.</exception>
     public T Peek()
     {
         if (this.chain.Last is not { } node)
@@ -66,10 +70,10 @@ public class StackListChain<T> : IReadOnlyCollection<T>, ICollection
     }
 
     /// <summary>
-    /// Returns a value that indicates whether there is an object at the top of the <see cref="StackListChain{T}"/>, and if one is present, copies it to the result parameter. The object is not removed from the  <see cref="StackListChain{T}"/>.
+    /// Gets the object at the top of the stack, without removing it.
     /// </summary>
-    /// <param name="result">If present, the object at the top of the<see cref="StackListChain{T}"/>; otherwise, the default value of T.</param>
-    /// <returns>true if there is an object at the top of the <see cref="StackListChain{T}"/>; false if the <see cref="StackListChain{T}"/> is empty.</returns>
+    /// <param name="result">The object at the top, or <see langword="null"/> if the stack is empty.</param>
+    /// <returns><see langword="true"/> if the stack contains an object; <see langword="false"/> if it is empty.</returns>
     public bool TryPeek([MaybeNullWhen(false)] out T result)
     {
         if (this.chain.Last is not { } node)
@@ -83,9 +87,10 @@ public class StackListChain<T> : IReadOnlyCollection<T>, ICollection
     }
 
     /// <summary>
-    /// Removes and returns the object at the top of the <see cref="StackListChain{T}"/>.
+    /// Removes the object at the top of the stack and returns it. The object stays in the other chains and keeps its owner.
     /// </summary>
-    /// <returns>The object removed from the top of the <see cref="StackListChain{T}"/>.</returns>
+    /// <returns>The object that was at the top.</returns>
+    /// <exception cref="InvalidOperationException">The stack is empty.</exception>
     public T Pop()
     {
         if (this.chain.Last is not { } node)
@@ -105,10 +110,10 @@ public class StackListChain<T> : IReadOnlyCollection<T>, ICollection
     }
 
     /// <summary>
-    /// Returns a value that indicates whether there is an object at the top of the <see cref="StackListChain{T}"/>, and if one is present, copies it to the result parameter, and removes it from the <see cref="StackListChain{T}"/>.
+    /// Removes the object at the top of the stack and returns it, unless the stack is empty. The object stays in the other chains and keeps its owner.
     /// </summary>
-    /// <param name="result">If present, the object at the top of the <see cref="StackListChain{T}"/>; otherwise, the default value of T.</param>
-    /// <returns>true if there is an object at the top of the <see cref="StackListChain{T}"/>; false if the <see cref="StackListChain{T}"/> is empty.</returns>
+    /// <param name="result">The object that was at the top, or <see langword="null"/> if the stack is empty.</param>
+    /// <returns><see langword="true"/> if an object was removed; <see langword="false"/> if the stack is empty.</returns>
     public bool TryPop([MaybeNullWhen(false)] out T result)
     {
         if (this.chain.Last is not { } node)
@@ -129,10 +134,10 @@ public class StackListChain<T> : IReadOnlyCollection<T>, ICollection
     }
 
     /// <summary>
-    /// Inserts an object at the top of the <see cref="StackListChain{T}"/>.<br/>
-    /// If already present in the stack, move it to the top.
+    /// Adds an object to the top of the stack. If the object is already in the stack, moves it to the top.
     /// </summary>
-    /// <param name="obj">The non-null owned object to push onto the stack.</param>
+    /// <param name="obj">The object to add.</param>
+    /// <exception cref="UnmatchedGoshujinException">The object does not belong to the owner of this chain.</exception>
     public void Push(T obj)
     {
         if (this.objectToGoshujin(obj) != this.goshujin)
@@ -152,11 +157,14 @@ public class StackListChain<T> : IReadOnlyCollection<T>, ICollection
     }
 
     /// <summary>
-    /// Inserts an object at the top of the <see cref="StackListChain{T}"/>.<br/>
-    /// If already present in the stack, move it to the top.
+    /// Adds an object to the top of the stack with the specified link. If the link is already in the stack, moves it to the top.
     /// </summary>
-    /// <param name="obj">The non-null owned object to push onto the stack.</param>
-    /// <param name="link">The reference to a link that holds node information in the chain.</param>
+    /// <remarks>
+    /// For generated code, and for chains that are shared with <see cref="LinkAttribute.UnsafeTargetChain"/>.
+    /// </remarks>
+    /// <param name="obj">The object to add.</param>
+    /// <param name="link">The link of the object to use.</param>
+    /// <exception cref="UnmatchedGoshujinException">The object does not belong to the owner of this chain.</exception>
     public void Push(T obj, ref Link link)
     {
         if (this.objectToGoshujin(obj) != this.goshujin)
@@ -175,11 +183,11 @@ public class StackListChain<T> : IReadOnlyCollection<T>, ICollection
     }
 
     /// <summary>
-    /// Inserts an object at the top of the <see cref="StackListChain{T}"/>.<br/>
-    /// If already present in the stack, do not change its position.
+    /// Adds an object to the top of the stack, unless it is already in the stack.
     /// </summary>
-    /// <param name="obj">The non-null owned object to push onto the stack.</param>
-    /// <returns><see langword="true"/> if the object was pushed; <see langword="false"/> if it was already linked.</returns>
+    /// <param name="obj">The object to add.</param>
+    /// <returns><see langword="true"/> if the object was added; <see langword="false"/> if it was already in the stack and did not move.</returns>
+    /// <exception cref="UnmatchedGoshujinException">The object does not belong to the owner of this chain.</exception>
     public bool TryPush(T obj)
     {
         if (this.objectToGoshujin(obj) != this.goshujin)
@@ -198,10 +206,14 @@ public class StackListChain<T> : IReadOnlyCollection<T>, ICollection
     }
 
     /// <summary>
-    /// Removes the specified object from the <see cref="StackListChain{T}"/>.
+    /// Removes an object from the stack. It stays in the other chains and keeps its owner.
     /// </summary>
-    /// <param name="obj">The object to remove from the <see cref="StackListChain{T}"/>.</param>
-    /// <returns>true if the object is successfully removed.</returns>
+    /// <remarks>
+    /// O(1) operation.
+    /// </remarks>
+    /// <param name="obj">The object to remove.</param>
+    /// <returns><see langword="true"/> if the object was removed; <see langword="false"/> if it was not in the chain.</returns>
+    /// <exception cref="UnmatchedGoshujinException">The object does not belong to the owner of this chain.</exception>
     public bool Remove(T obj)
     {
         if (this.objectToGoshujin(obj) != this.goshujin)
@@ -223,11 +235,15 @@ public class StackListChain<T> : IReadOnlyCollection<T>, ICollection
     }
 
     /// <summary>
-    /// Removes the specified object from the <see cref="StackListChain{T}"/>.
+    /// Removes the specified link of an object from the stack.
     /// </summary>
-    /// <param name="obj">The object to remove from the <see cref="StackListChain{T}"/>.</param>
-    /// <param name="link">The reference to a link that holds node information in the chain.</param>
-    /// <returns>true if the object is successfully removed.</returns>
+    /// <remarks>
+    /// For generated code, and for chains that are shared with <see cref="LinkAttribute.UnsafeTargetChain"/>.
+    /// </remarks>
+    /// <param name="obj">The object to remove.</param>
+    /// <param name="link">The link of the object to use.</param>
+    /// <returns><see langword="true"/> if the link was removed; <see langword="false"/> if it was not in the chain.</returns>
+    /// <exception cref="UnmatchedGoshujinException">The object does not belong to the owner of this chain.</exception>
     public bool Remove(T obj, ref Link link)
     {
         if (this.objectToGoshujin(obj) != this.goshujin)
@@ -248,13 +264,14 @@ public class StackListChain<T> : IReadOnlyCollection<T>, ICollection
     }
 
     /// <summary>
-    /// Replaces the instance stored in an existing link without changing ownership.
+    /// Replaces an object with another instance at the same place in the chain. For generated code.
     /// </summary>
     /// <remarks>
-    /// For generated copy-on-write updates. The replacement must already carry the correct owner and copied link state.
+    /// The new instance must already have the same owner and a copy of the link. The method does nothing if the previous instance is not in the chain.
     /// </remarks>
-    /// <param name="previousInstance">The instance currently stored in the chain.</param>
-    /// <param name="newInstance">The replacement instance with the required owner and link state.</param>
+    /// <param name="previousInstance">The object to replace.</param>
+    /// <param name="newInstance">The instance that takes its place.</param>
+    /// <exception cref="UnmatchedGoshujinException">The previous instance does not belong to the owner of this chain.</exception>
     public void UnsafeReplaceInstance(T previousInstance, T newInstance)
     {
         if (this.objectToGoshujin(previousInstance) != this.goshujin)
@@ -275,20 +292,26 @@ public class StackListChain<T> : IReadOnlyCollection<T>, ICollection
     private UnorderedLinkedList<T> chain = new();
 
     /// <summary>
-    /// Tracks an object's stack membership and neighboring objects.
+    /// The position of an object in a <see cref="StackListChain{T}"/>. Each object has one link for each chain, such as <c>obj.UndoLink</c>.
     /// </summary>
+    /// <remarks>
+    /// Use it to read the neighbors of the object. Only the methods of the chain change it; do not copy or assign it.
+    /// </remarks>
     public struct Link : ILink<T>
     {
         /// <summary>
-        /// Gets a value indicating whether the object is currently linked to this chain.
+        /// Gets a value indicating whether the object is in the chain.
         /// </summary>
         public bool IsLinked => this.Node != null;
 
         /// <summary>
-        /// Gets the previous object.
+        /// Gets the object below this one, or <see langword="null"/> if this is the object at the bottom or the object is not in the stack.
         /// </summary>
         public T? Previous => this.Node?.Previous is { } node ? node.Value : default;
 
+        /// <summary>
+        /// Gets the object above this one, or <see langword="null"/> if this is the object at the top or the object is not in the stack.
+        /// </summary>
         public T? Next => this.Node?.Next is { } node ? node.Value : default;
 
         internal UnorderedLinkedList<T>.Node? Node { get; set; }
@@ -297,12 +320,12 @@ public class StackListChain<T> : IReadOnlyCollection<T>, ICollection
     #region ICollection
 
     /// <summary>
-    /// Gets a value indicating whether the collection is read-only.
+    /// Gets a value indicating whether the chain is read-only. Always <see langword="false"/>.
     /// </summary>
     public bool IsReadOnly => false;
 
     /// <summary>
-    /// Unlinks all objects from this chain while preserving their owner references.
+    /// Removes all objects from this chain. They stay in the other chains and keep their owner.
     /// </summary>
     public void Clear()
     {
@@ -323,20 +346,20 @@ public class StackListChain<T> : IReadOnlyCollection<T>, ICollection
     #endregion
 
     /// <summary>
-    /// Returns an enumerator over the objects in this chain.
+    /// Returns an enumerator for the objects in this chain, from the bottom to the top of the stack.
     /// </summary>
-    /// <returns>An enumerator over linked objects in chain order.</returns>
+    /// <returns>The enumerator. It does not allocate.</returns>
     public UnorderedLinkedList<T>.Enumerator GetEnumerator() => this.chain.GetEnumerator();
 
     /// <summary>
-    /// Returns an enumerator over the objects in this chain.
+    /// Returns an enumerator for the objects in this chain, from the bottom to the top of the stack.
     /// </summary>
-    /// <returns>An enumerator over linked objects in chain order.</returns>
+    /// <returns>The enumerator.</returns>
     IEnumerator<T> IEnumerable<T>.GetEnumerator() => this.chain.GetEnumerator();
 
     /// <summary>
-    /// Returns an enumerator over the objects in this chain.
+    /// Returns an enumerator for the objects in this chain, from the bottom to the top of the stack.
     /// </summary>
-    /// <returns>An enumerator over linked objects in chain order.</returns>
+    /// <returns>The enumerator.</returns>
     System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => this.chain.GetEnumerator();
 }

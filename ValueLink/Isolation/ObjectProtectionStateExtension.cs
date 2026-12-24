@@ -6,15 +6,18 @@ using System.Threading;
 namespace ValueLink;
 
 /// <summary>
-/// Provides helper methods for manipulating <see cref="ObjectProtectionState"/> values in a thread-safe manner.
+/// Changes an <see cref="ObjectProtectionState"/> atomically. For implementations of <see cref="IDataLocker{TData}"/>.
 /// </summary>
+/// <remarks>
+/// Call <see cref="TryProtect(ref byte)"/> after you have acquired the lock of the data, and <see cref="Unprotect(ref byte)"/> before you release it.
+/// </remarks>
 public static class ObjectProtectionStateHelper
 {
     /// <summary>
-    /// Determines whether the specified <see cref="ObjectProtectionState"/> is obsolete (either <c>Deleted</c> or <c>PendingDeletion</c>).
+    /// Determines whether the object is deleted or about to be deleted.
     /// </summary>
-    /// <param name="state">The protection state to check.</param>
-    /// <returns><c>true</c> if the state is <c>Deleted</c> or <c>PendingDeletion</c>; otherwise, <c>false</c>.</returns>
+    /// <param name="state">The state.</param>
+    /// <returns><see langword="true"/> for <see cref="ObjectProtectionState.PendingDeletion"/> and <see cref="ObjectProtectionState.Deleted"/>; otherwise, <see langword="false"/>.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool IsObsolete(ObjectProtectionState state)
     {
@@ -22,10 +25,10 @@ public static class ObjectProtectionStateHelper
     }
 
     /// <summary>
-    /// Determines whether the specified <see cref="ObjectProtectionState"/> is obsolete (either <c>Deleted</c> or <c>PendingDeletion</c>).
+    /// Determines whether the object is deleted or about to be deleted.
     /// </summary>
-    /// <param name="state">The protection state to check.</param>
-    /// <returns><c>true</c> if the state is <c>Deleted</c> or <c>PendingDeletion</c>; otherwise, <c>false</c>.</returns>
+    /// <param name="state">The state as a byte.</param>
+    /// <returns><see langword="true"/> for <see cref="ObjectProtectionState.PendingDeletion"/> and <see cref="ObjectProtectionState.Deleted"/>; otherwise, <see langword="false"/>.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool IsObsolete(byte state)
     {
@@ -33,10 +36,10 @@ public static class ObjectProtectionStateHelper
     }
 
     /// <summary>
-    /// Attempts to transition the state from <c>Unprotected</c> to <c>Protected</c> atomically.
+    /// Changes the state from <see cref="ObjectProtectionState.Unprotected"/> to <see cref="ObjectProtectionState.Protected"/>.
     /// </summary>
-    /// <param name="state">A reference to the state byte to protect.</param>
-    /// <returns><c>true</c> if the state was successfully changed to <c>Protected</c>; otherwise, <c>false</c>.</returns>
+    /// <param name="state">The field that stores the state.</param>
+    /// <returns><see langword="true"/> if the state was changed; <see langword="false"/> if the object is in use or deleted. In this case, do not use the data.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool TryProtect(ref byte state)
     {
@@ -44,9 +47,9 @@ public static class ObjectProtectionStateHelper
     }
 
     /// <summary>
-    /// Transitions the state from <c>Protected</c> to <c>Unprotected</c> atomically; other states are left unchanged.
+    /// Changes the state from <see cref="ObjectProtectionState.Protected"/> to <see cref="ObjectProtectionState.Unprotected"/>. Other states do not change.
     /// </summary>
-    /// <param name="state">A reference to the state byte to unprotect.</param>
+    /// <param name="state">The field that stores the state.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void Unprotect(ref byte state)
     {
@@ -54,10 +57,10 @@ public static class ObjectProtectionStateHelper
     }
 
     /// <summary>
-    /// Attempts to mark the state as <c>PendingDeletion</c> if it is currently <c>Protected</c>.
+    /// Changes the state from <see cref="ObjectProtectionState.Protected"/> to <see cref="ObjectProtectionState.PendingDeletion"/>. For <see cref="IDataUnlocker.UnlockAndDelete"/>.
     /// </summary>
-    /// <param name="state">A reference to the state byte to mark as pending deletion.</param>
-    /// <returns><c>true</c> if the state was successfully changed to <c>PendingDeletion</c>; otherwise, <c>false</c>.</returns>
+    /// <param name="state">The field that stores the state.</param>
+    /// <returns><see langword="true"/> if the state was changed; <see langword="false"/> if it was not <see cref="ObjectProtectionState.Protected"/>.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool TryMarkPendingDeletion(ref byte state)
     {
@@ -65,10 +68,10 @@ public static class ObjectProtectionStateHelper
     }
 
     /// <summary>
-    /// Forces the state to <c>Deleted</c> atomically.
+    /// Changes any state to <see cref="ObjectProtectionState.Deleted"/>, even if the data is in use.
     /// </summary>
-    /// <param name="state">A reference to the state byte to delete.</param>
-    /// <returns><c>true</c> if the state was changed to <c>Deleted</c>; <c>false</c> if it was already <c>Deleted</c>.</returns>
+    /// <param name="state">The field that stores the state.</param>
+    /// <returns><see langword="true"/> if the state was changed; <see langword="false"/> if the object was already deleted.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool ForceDelete(ref byte state)
     {
@@ -76,14 +79,11 @@ public static class ObjectProtectionStateHelper
     }
 
     /// <summary>
-    /// Attempts to transition the state to <c>Deleted</c> atomically, unless the state is <c>Protected</c>.
+    /// Changes the state to <see cref="ObjectProtectionState.Deleted"/>, unless it is <see cref="ObjectProtectionState.Protected"/>.
     /// </summary>
-    /// <param name="state">A reference to the state byte to delete.</param>
-    /// <param name="originalState">When this method returns, contains the original <see cref="ObjectProtectionState"/> value before deletion.</param>
-    /// <returns>
-    /// <c>true</c> if the resulting state is <c>Deleted</c>, including an already deleted state;
-    /// <c>false</c> if the state was <c>Protected</c> and could not be deleted.
-    /// </returns>
+    /// <param name="state">The field that stores the state.</param>
+    /// <param name="originalState">The state before the call. If it is <see cref="ObjectProtectionState.Deleted"/>, the object had been deleted before.</param>
+    /// <returns><see langword="true"/> if the state is now <see cref="ObjectProtectionState.Deleted"/>; <see langword="false"/> if the data is in use.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool TryDelete(ref byte state, out ObjectProtectionState originalState)
     {

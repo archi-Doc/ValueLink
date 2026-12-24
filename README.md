@@ -2,53 +2,68 @@
 
 ![NuGet](https://img.shields.io/nuget/v/ValueLink) ![Build and Test](https://github.com/archi-Doc/ValueLink/workflows/Build%20and%20Test/badge.svg)
 
-ValueLink is a C# source generator and collection library for managing objects through multiple indexes and orderings. Each object stores its own links; a generated **Goshujin** (owner) maintains the corresponding **chains**. Generated setters keep indexes in sync with value changes.
+ValueLink is a C# source generator and collection library that keeps one set of objects in several collections at once. Put `[Link]` on the members of a class, and the generator writes an owner class with one collection per link: sorted, hashed, list, queue, stack, and more. When you change a value through its generated property, every collection that depends on the value is updated.
 
-Features include ordered and hash indexes, lists, queues, stacks, observable collections, bounded sliding windows, Tinyhand serialization, configurable isolation, and incremental synchronization.
+- **Many views of the same objects**: find a person by ID, list people by age, and keep them in a queue, without synchronizing separate collections by hand.
+- **Cheap updates and removals**: each object stores its own position in the collections, so moving or removing it rarely needs a search.
+- **Optional features**: change notifications, serialization with [Tinyhand](https://github.com/archi-Doc/Tinyhand), isolation levels for concurrent access, synchronization between computers, and NativeAOT.
 
-[Japanese guide](doc/README.jp.md)
+This document and the API use the following terms:
+
+| Term | Meaning |
+| --- | --- |
+| **Goshujin** | The owner of the objects ("master" in Japanese), generated as the nested class `GoshujinClass`. An object has at most one owner. |
+| **Chain** | A collection in the owner, such as `people.AgeChain`. Each `[Link]` creates one chain. |
+| **Link** | The position of an object in a chain. The object stores it, for example in `person.AgeLink`. |
+| **Primary link** | The link whose chain contains every object of the owner. It provides `Count`, `foreach`, and the serialization order. |
+| **Unique link** | The link whose key identifies an object. The keyed isolation levels, journaling, and synchronization need it. |
+
+An introduction in Japanese is available [here](https://github.com/archi-Doc/ValueLink/blob/main/doc/README.jp.md). It uses property names of an earlier version; this document describes the current one.
 
 ## Contents
 
 - [Requirements and installation](#requirements-and-installation)
 - [Quick start](#quick-start)
-- [Ownership and generated members](#ownership-and-generated-members)
+- [Models and owners](#models-and-owners)
 - [Chains](#chains)
-- [Attribute options](#attribute-options)
-- [Notifications and callbacks](#notifications-and-callbacks)
+- [Attributes](#attributes)
+- [Notifications and link callbacks](#notifications-and-link-callbacks)
 - [Serialization and journaling](#serialization-and-journaling)
-- [NativeAOT](#nativeaot)
 - [Isolation](#isolation)
-- [Incremental synchronization](#incremental-synchronization)
+- [Synchronization (Integrality)](#synchronization-integrality)
+- [NativeAOT](#nativeaot)
+- [Common mistakes](#common-mistakes)
+- [Diagnostics](#diagnostics)
 - [Performance](#performance)
 - [Build and tests](#build-and-tests)
+- [License](#license)
 
 ## Requirements and installation
 
-Use the .NET 11 SDK or later, a `net11.0` or later target, and C# 14 or later. The NuGet package includes the source generator, which needs the compiler of the .NET 11 SDK; Visual Studio users need Visual Studio 2026 version 18.12 or later.
+- .NET 11 SDK or later, and a target framework of `net11.0` or later
+- C# 14 or later
+- Visual Studio 2026 version 18.12 or later, if you use Visual Studio
 
 ```shell
 dotnet add package ValueLink
 ```
 
-Declare linked models as `partial` classes or record classes and annotate them with `[ValueLinkObject]`. Nested models require partial containing types. Generic models are supported. A linked model may inherit ordinary members, but inheriting from another `[ValueLinkObject]` model is not supported.
+The package contains the library and the source generator. Most types are in the `ValueLink` namespace; synchronization types are in `ValueLink.Integrality`.
 
 ## Quick start
-
-This complete console example indexes the same people by ID and age. `GenerateValue = true` requests a generated setter; it is **false by default**.
 
 ```csharp
 using System;
 using ValueLink;
 
-var people = new Person.GoshujinClass();
+var people = new Person.GoshujinClass(); // The generated owner.
 var ada = new Person(1, "Ada", 30);
-people.Add(ada);
+people.Add(ada); // Adds Ada to IdChain and AgeChain.
 people.Add(new Person(2, "Bea", 20));
 
 Console.WriteLine(people.IdChain.FindFirst(1)?.Name); // Ada
-ada.AgeValue = 18; // Updates AgeChain as well as the underlying field.
 
+ada.AgeValue = 18; // Changes age and moves Ada in AgeChain.
 foreach (var person in people.AgeChain)
 {
     Console.WriteLine($"{person.Name}: {person.AgeValue}");
@@ -56,20 +71,18 @@ foreach (var person in people.AgeChain)
 // Ada: 18
 // Bea: 20
 
-people.Remove(ada); // Removes all of Ada's links and clears her owner.
-Console.WriteLine(ada.Goshujin is null); // True
+people.Remove(ada); // Removes Ada from all chains.
+Console.WriteLine(people.Count); // 1
 
-/// <summary>Represents a person indexed by ID and age.</summary>
 [ValueLinkObject]
-public partial class Person
+public partial class Person // A model must be partial.
 {
     [Link(Type = ChainType.Ordered, Primary = true)]
     public int Id { get; private set; }
 
     public string Name { get; private set; }
 
-    [Link(Type = ChainType.Ordered, GenerateValue = true,
-        Accessibility = ValueLinkAccessibility.Public)]
+    [Link(Type = ChainType.Ordered, GenerateValue = true, Accessibility = ValueLinkAccessibility.Public)]
     private int age;
 
     public Person(int id, string name, int age)
@@ -81,161 +94,314 @@ public partial class Person
 }
 ```
 
-## Ownership and generated members
-
-By default, the generator adds a nested `GoshujinClass`, an object's `Goshujin` property, and one `NameChain`/`NameLink` pair per link. A field named `age` produces `AgeChain`, `AgeLink`, and, when requested, `AgeValue`.
-
-For `None` and `Serializable` isolation, assigning `obj.Goshujin = owner` or calling `owner.Add(obj)` transfers ownership and updates automatic links. Assigning `null` or calling `owner.Remove(obj)` removes the object from all chains. Each object has one owner at a time.
-
-Direct chain operations change only that chain's membership. Assign the owner first; inserting an object into another owner's chain throws `UnmatchedGoshujinException`. Link fields contain collection state and should not be copied or edited directly. Likewise, copying a linked record with `with` does not create an independently linked object; use a RepeatableRead writer for record updates.
-
-Set `Primary = true` on a chain that contains every owned object. It supplies the owner's `Count`, enumeration order, and serialization order. ReadCommitted owners expose their contents through operations such as `ForEach` and `GetArray`, rather than `IEnumerable<T>`.
-
-| Operation | Effect |
-| --- | --- |
-| `owner.SomeChain.Clear()` | Clears that chain; preserves owner references and other chains |
-| `owner.ClearChains()` | Clears all chains; preserves object owner references |
-| `owner.ClearAll()` | Removes objects found in the primary chain from all chains and clears their owner references |
-
-`ClearAll` is generated as a public operation only for `None` or `Serializable` owners with a primary chain. It uses a pooled snapshot, invokes removal callbacks, and clears the buffer before returning it to the pool. Objects added by callbacks are outside that snapshot. Other configurations throw `NotImplementedException` through `IGoshujin.ClearAll`. Acquire the owner lock when clearing synchronized owners. Materialize a snapshot before mutating a chain during enumeration.
-
-Use generated value properties or partial properties to change indexed values. Writing a backing field or an ordinary property directly bypasses index maintenance and notifications.
-
-### Partial properties
-
-A partial property can provide the public API directly, without a separate `Value` suffix:
+The generator adds these members to `Person` (simplified):
 
 ```csharp
-using ValueLink;
-
-/// <summary>Represents an item with an automatically maintained ID index.</summary>
-[ValueLinkObject]
-public partial class IndexedItem
+public partial class Person
 {
-    [Link(Type = ChainType.Ordered, Primary = true)]
-    public partial int Id { get; set; }
+    public GoshujinClass? Goshujin { get; set; } // The owner, or null.
+
+    public int AgeValue { get; set; } // Changes age and updates AgeChain.
+
+    public OrderedChain<int, Person>.Link IdLink;
+
+    public OrderedChain<int, Person>.Link AgeLink;
+
+    public partial class GoshujinClass : IGoshujin<Person>, IEnumerable<Person>
+    {
+        public OrderedChain<int, Person> IdChain { get; }
+
+        public OrderedChain<int, Person> AgeChain { get; }
+
+        public int Count { get; } // The number of objects in the primary chain.
+
+        public void Add(Person x); // The same as x.Goshujin = this.
+
+        public bool Remove(Person x); // Returns false if this is not the owner of x.
+
+        public void ClearAll(); // Removes all objects.
+
+        public void ClearChains(); // Empties the chains, but does not change the owner of the objects.
+    }
 }
 ```
 
+## Models and owners
+
+### Declaring a model
+
+- A model is a `partial` class or record class with `[ValueLinkObject]`. The types that contain it must also be `partial`. Structs are not supported; generic models are.
+- A model can inherit from an ordinary class, but not from another model.
+- `[Link]` on a field or property uses its value as the key of `Ordered`, `ReverseOrdered`, and `Unordered` chains. Add several `[Link]` attributes to one member to create several chains.
+- `[Link]` on a constructor creates a chain without a key, such as a list or queue. It needs a `Name` and applies to every object, whichever constructor creates the object.
+- The generated names are `{Name}Chain`, `{Name}Link`, and `{Name}Value`. The default `Name` is the member name with a capital first letter: `age` creates `AgeChain`. Give each additional link of a member its own `Name`.
+- Set `Primary = true` on one link that contains every object. An owner without a primary link has no `Count`, `foreach`, or public `ClearAll`.
+- To add your own members to the owner, declare `public partial class GoshujinClass` in the model.
+
+### Adding and removing objects
+
+| Call | Effect on the chains | Effect on `obj.Goshujin` |
+| --- | --- | --- |
+| `owner.Add(obj)`, `obj.Goshujin = owner` | Adds the object to all chains, except those with `AutoLink = false` | Set. The object first leaves its previous owner. |
+| `owner.Remove(obj)`, `obj.Goshujin = null` | Removes the object from all chains | Cleared |
+| `owner.ClearAll()` | Removes every object of the primary chain from all chains | Cleared |
+| `owner.ClearChains()` | Empties all chains | Not changed |
+| `owner.AgeChain.Remove(obj)`, `owner.AgeChain.Clear()` | Changes only `AgeChain` | Not changed |
+
+- The methods of a chain accept only objects of the same owner. Other objects cause an `UnmatchedGoshujinException`.
+- Adding an object to its current owner again does nothing. To return an object to a single chain, use the add method of that chain.
+- An owner with a primary link supports collection initializers: `new Person.GoshujinClass { ada, bea }`.
+- Every owner of the isolation levels `None` and `Serializable` implements `IGoshujin<T>`, which has `Add`, `Remove`, `ClearAll`, and `ClearChains`, for generic code.
+
+### Changing values
+
+A chain does not notice a direct write to a linked field or an ordinary property. Change the value through a property that updates the chains:
+
+| Declaration | Property to change |
+| --- | --- |
+| `[Link(Type = ChainType.Ordered)] public partial int Id { get; set; }` | `Id`. The generator implements the partial property. |
+| `[Link(Type = ChainType.Ordered, GenerateValue = true)] private int age;` | `AgeValue`. The setter is as accessible as the field; see [`Accessibility`](#link). |
+| `[Link(Type = ChainType.Ordered)] public int Id { get; private set; }` | None. Set the value only while the object has no owner. |
+
+- Setting an equal value does nothing.
+- Setting a different value updates every chain of the member, even with `AutoLink = false`. In a chain without a key, the object moves to the end.
+- On a partial property, do not set `Name` in the first `[Link]`. The generated property would get this name, and the code would not compile.
+
 ## Chains
 
-`n` is the number of linked objects. Costs below refer to direct operations on one chain, without callbacks or owner-wide updates. No chain provides synchronization by itself.
+### Choosing a chain
 
-| `ChainType` | Collection | Main operations and costs |
-| --- | --- | --- |
-| `List` | `ListChain<T>` | Index, membership, and removal: O(1). Add/insert: amortized O(1). Removal fills the gap with the last object; insertion may move the displaced object to the end. |
-| `LinkedList` | `LinkedListChain<T>` | Add, move, remove by object, and link navigation: O(1). Preserves explicit list order. |
-| `StackList` | `StackListChain<T>` | Push, peek, pop, and remove by object: O(1). Enumeration runs from bottom to top. |
-| `QueueList` | `QueueListChain<T>` | Enqueue, peek, dequeue, and remove by object: O(1). Enumeration follows dequeue order. |
-| `Ordered` | `OrderedChain<TKey, TObject>` | Key search, add, remove, and bounds: O(log n). Ascending key order; duplicate keys allowed. |
-| `ReverseOrdered` | `OrderedChain<TKey, TObject>` | The same ordered chain with reversed comparison and traversal. |
-| `Unordered` | `UnorderedChain<TKey, TObject>` | Hash lookup, add, and removal: expected O(1), worst-case O(n). Duplicate keys allowed; enumeration is unsorted. |
-| `Observable` | `ObservableChain<T>` | Index: O(1). Append: amortized O(1); moving an existing object, search, insertion, and removal: O(n). Raises collection-change notifications. |
-| `SlidingList` | `SlidingListChain<T>` | Bounded circular window. Position lookup and append: O(1). Head removal can scan holes; resizing and enumeration scale with window capacity. |
-| `None` | No collection | Generates value/notification support without a chain. |
+| `ChainType` | Class | Purpose | Cost of add, remove, and find |
+| --- | --- | --- | --- |
+| `Ordered` | `OrderedChain<TKey, T>` | Sorted enumeration, search, and ranges by key | O(log n) |
+| `ReverseOrdered` | `OrderedChain<TKey, T>` | The same, from the largest key to the smallest | O(log n) |
+| `Unordered` | `UnorderedChain<TKey, T>` | Search by key, without an order | O(1) expected |
+| `List` | `ListChain<T>` | Access by index. Removal and insertion do not keep the order. | O(1) |
+| `LinkedList` | `LinkedListChain<T>` | An order that you control, such as recently used objects | O(1) |
+| `QueueList` | `QueueListChain<T>` | First in, first out. Any object can be removed. | O(1) |
+| `StackList` | `StackListChain<T>` | Last in, first out. Any object can be removed. | O(1) |
+| `Observable` | `ObservableChain<T>` | Data binding through `INotifyCollectionChanged`. Keeps the order. | Append and index: O(1), others: O(n) |
+| `SlidingList` | `SlidingListChain<T>` | A window with a limited capacity, accessed by position | O(1) |
+| `None` | | No chain. Use it only for a value property or notifications. | |
 
-Enumeration takes O(n) for ordinary lists and trees. Hash chains may scan unused backing slots; sliding chains may scan empty window positions. Constructing an enumerator is not the same cost as traversing the collection.
+### Operations
 
-Ordered and unordered chains provide `FindFirst`, `ContainsKey`, `TryGetValue`, `Keys`, `Objects`, and `KeyObjectPairs`. Use ordered `Enumerate(key)` or unordered `Enumerate(key)` to enumerate duplicate keys. `Enumerate(key)`, `Keys`, and `Objects` return struct enumerables, so a direct `foreach` over them does not allocate. A missing `FindFirst` result is `null` for class models. Ordered chains also expose `GetLowerBound`, `GetUpperBound`, and inclusive `GetRange`; bounds follow the configured comparison order. Links on linked and ordered chains allow neighbor navigation.
+Every chain has `Count`, `Remove(obj)`, and `Clear()`, and supports `foreach` and LINQ. `obj.AgeLink.IsLinked` shows whether an object is in a chain.
 
-### Sliding windows
-
-Sliding chains start with zero capacity and always require manual insertion, regardless of `AutoLink`:
+| Class | Add | Read | Take or edit |
+| --- | --- | --- | --- |
+| `OrderedChain` | `Add(key, obj)` | `FindFirst(key)`, `chain[key]`, `TryGetValue`, `ContainsKey`, `Enumerate(key)`, `Keys`, `Objects`, `KeyObjectPairs`, `First`, `Last`, `GetLowerBound(key)`, `GetUpperBound(key)`, `GetRange(lower, upper)`, `Link.Previous`, `Link.Next` | |
+| `UnorderedChain` | `Add(key, obj)` | `FindFirst(key)`, `chain[key]`, `TryGetValue`, `ContainsKey`, `Enumerate(key)`, `Keys`, `Objects`, `KeyObjectPairs` | |
+| `ListChain` | `Add`, `Insert(index, obj)` | `chain[index]`, `IndexOf`, `Contains`, `Link.Index` | `chain[index] = obj`, `RemoveAt(index)` |
+| `LinkedListChain` | `AddFirst`, `AddLast`, `TryAddFirst`, `TryAddLast` | `First`, `Last`, `Link.Previous`, `Link.Next` | |
+| `QueueListChain` | `Enqueue`, `TryEnqueue` | `Peek`, `TryPeek`, `Link.Previous`, `Link.Next` | `Dequeue`, `TryDequeue` |
+| `StackListChain` | `Push`, `TryPush` | `Peek`, `TryPeek`, `Link.Previous`, `Link.Next` | `Pop`, `TryPop` |
+| `ObservableChain` | `Add`, `Insert(index, obj)` | `chain[index]`, `IndexOf`, `Contains` | `chain[index] = obj`, `RemoveAt(index)`, `Move(oldIndex, newIndex)` |
+| `SlidingListChain` | `Add`, `TrySet(position, obj)` | `GetOrDefault(position)`, `First`, `StartPosition`, `EndPosition`, `Link.Position` | `Resize(capacity)` |
 
 ```csharp
 using System;
 using ValueLink;
 
-var owner = new WindowItem.GoshujinClass();
-owner.WindowChain.Resize(4);
-var item = new WindowItem { Goshujin = owner };
-Console.WriteLine(owner.WindowChain.Add(item)); // True
-int position = item.WindowLink.Position;
-Console.WriteLine(owner.WindowChain.GetOrDefault(position) == item); // True
+var jobs = new Job.GoshujinClass { new Job(1, 30), new Job(2, 10), new Job(3, 20), new Job(4, 20) };
 
-/// <summary>Represents an object placed manually in a bounded window.</summary>
-[ValueLinkObject]
-public partial class WindowItem
+// A sorted chain: the smallest key, all objects with a key, and a range of keys.
+Console.WriteLine(jobs.PriorityChain.First?.Id); // 2
+foreach (var job in jobs.PriorityChain.Enumerate(20))
 {
-    [Link(Type = ChainType.SlidingList, Name = "Window")]
-    public WindowItem() { }
+    Console.WriteLine(job.Id);
+}
+// 3
+// 4
+
+var (lower, upper) = jobs.PriorityChain.GetRange(15, 30); // Includes both ends.
+for (var job = lower; job is not null; job = job == upper ? null : job.PriorityLink.Next)
+{
+    Console.WriteLine($"{job.Id}: {job.Priority}");
+}
+// 3: 20
+// 4: 20
+// 1: 30
+
+// A queue of the same objects.
+var next = jobs.WaitingChain.Dequeue(); // The job leaves the queue, but stays in the other chains.
+Console.WriteLine($"{next.Id}, {jobs.WaitingChain.Count}, {jobs.Count}"); // 1, 3, 4
+jobs.WaitingChain.Enqueue(next); // Returns the job to the end of the queue.
+jobs.Remove(next); // Removes the job from all chains.
+
+[ValueLinkObject]
+public partial class Job
+{
+    public int Id { get; }
+
+    [Link(Type = ChainType.Ordered)]
+    public partial int Priority { get; set; }
+
+    [Link(Type = ChainType.List, Name = "All", Primary = true)]
+    [Link(Type = ChainType.QueueList, Name = "Waiting")]
+    public Job(int id, int priority)
+    {
+        this.Id = id;
+        this.Priority = priority;
+    }
 }
 ```
 
-`Count` counts live objects; `UsedSlotCount` also counts holes left by removal. `StartPosition` is the logical window start, and `EndPosition` is exclusive. Positions wrap within the underlying integer range. `Add` returns `false` when full or already linked. `TrySet(position, obj)` can replace an entry within the capacity window and unlinks the displaced object. `GetOrDefault(position)` returns `null` for a hole or an out-of-window position, and `First` returns the first live object. `Resize` preserves logical positions and returns `false` if the new capacity is smaller than `UsedSlotCount`.
+- An add method moves an object that is already in the chain: to the new key, or to the end. The `Try` versions return `false` instead.
+- `FindFirst`, `chain[key]`, `First`, `Last`, and the bounds return `null` if there is no such object. `Peek`, `Pop`, and `Dequeue` throw an `InvalidOperationException` if the chain is empty.
+- Keyed chains accept duplicate keys and `null` keys. For duplicate keys, `FindFirst` returns the object that was added first in an ordered chain, and an arbitrary one in an unordered chain.
+- `GetLowerBound(key)` returns the first object at or after the key, and `GetUpperBound(key)` the last object at or before it. In a `ReverseOrdered` chain, pass the larger key first to `GetRange`.
+- Keys are compared with `Comparer<TKey>.Default` or `EqualityComparer<TKey>.Default`. The order of `string` keys therefore depends on the current culture. For another order, use a key type with its own `IComparable<T>`.
+- `ListChain` moves the last object into the gap of a removed object. `Insert` moves the object at the index to the end.
+- A stack is enumerated from bottom to top, and a queue in the order of removal.
 
-## Attribute options
+### Sliding window
+
+A `SlidingList` chain has no capacity until you call `Resize`, and objects are never added automatically.
+
+```csharp
+using System;
+using ValueLink;
+
+var packets = new Packet.GoshujinClass();
+packets.WindowChain.Resize(2); // The capacity is 0 at first.
+var a = new Packet { Goshujin = packets };
+var b = new Packet { Goshujin = packets };
+var c = new Packet { Goshujin = packets };
+
+Console.WriteLine(packets.WindowChain.Add(a)); // True
+Console.WriteLine(packets.WindowChain.Add(b)); // True
+Console.WriteLine(packets.WindowChain.Add(c)); // False (the window is full)
+Console.WriteLine(b.WindowLink.Position); // 1
+
+packets.WindowChain.Remove(a); // The window slides to the next object.
+Console.WriteLine(packets.WindowChain.StartPosition); // 1
+Console.WriteLine(packets.WindowChain.GetOrDefault(1) == b); // True
+
+[ValueLinkObject]
+public partial class Packet
+{
+    [Link(Type = ChainType.SlidingList, Name = "Window")]
+    public Packet()
+    {
+    }
+}
+```
+
+- `Add` returns `false` if the window is full or already contains the object. `TrySet(position, obj)` puts an object at a position and unlinks the object that was there.
+- Removing the first object slides the window. Removing another object leaves a hole: `GetOrDefault` returns `null` there, and `UsedSlotCount` counts it, but `Count` does not.
+- `EndPosition` is the next position that `Add` uses. Positions return to 0 after `int.MaxValue`.
+- `Resize` returns `false` if the new capacity is smaller than `UsedSlotCount`.
+
+## Attributes
 
 ### `ValueLinkObject`
 
-| Option | Default | Purpose |
+| Option | Default | Description |
 | --- | --- | --- |
-| `GoshujinClassName` | `"GoshujinClass"` | Generated owner type name |
-| `GoshujinPropertyName` | `"Goshujin"` | Generated owner property name |
-| `PropertyChangedEventName` | `"PropertyChanged"` | Event name used for generated notifications |
-| `Isolation` | `None` | Concurrency model described below |
-| `Restricted` | `false` | Makes the owner property internal and defaults links to private access with `GenerateValue = false`; explicit link options can override those defaults |
-| `Integrality` | `false` | Enables hash-based difference synchronization |
-
-Empty name options select the defaults above.
+| `Isolation` | `None` | How the owner handles concurrent access. See [Isolation](#isolation). |
+| `Integrality` | `false` | Generates the code for [synchronization](#synchronization-integrality). |
+| `Restricted` | `false` | Hides the generated members: `Goshujin` becomes internal, and links are private by default. |
+| `GoshujinClassName` | `"GoshujinClass"` | Name of the generated owner class |
+| `GoshujinPropertyName` | `"Goshujin"` | Name of the generated owner property |
+| `PropertyChangedEventName` | `"PropertyChanged"` | Name of the event that `AutoNotify` raises, if the model declares the event itself |
 
 ### `Link`
 
-| Option | Default | Purpose |
+| Option | Default | Description |
 | --- | --- | --- |
-| `Type` | `None` | Chain implementation |
-| `Name` | Target member name, initial letter capitalized | Prefix for chain, link, and generated value names; specify distinct names for multiple indexes on one member |
-| `Primary` | `false` | Selects the chain used for owner enumeration and serialization |
-| `Unique` | `false` | Identifies the key used by isolation, journaling, and synchronization |
-| `GenerateValue` | `false` | Generates a property that updates links when the value changes |
-| `AutoLink` | `true` | Adds the link when ownership is assigned; ignored for sliding insertion |
-| `AutoNotify` | `false` | Raises `PropertyChanged` from generated value changes |
-| `Accessibility` | `PublicGetter` | Controls generated value/link access |
-| `TargetMember` | Empty | Selects an accessible field or property for a constructor-level link |
-| `UnsafeTargetChain` | Empty | Shares another chain instead of creating a new chain |
+| `Type` | `None` | The [type of the chain](#choosing-a-chain) |
+| `Name` | Member name | Prefix of the generated names. Required on a constructor without `TargetMember`. |
+| `Primary` | `false` | Marks the chain that contains every object |
+| `Unique` | `false` | Marks the key that identifies an object. The chain itself still accepts duplicate keys. |
+| `GenerateValue` | `false` | Generates the property `{Name}Value`, which updates the chains. Not needed for a partial property. |
+| `Accessibility` | `PublicGetter` | Accessibility of the value property and the link |
+| `AutoLink` | `true` | Adds an object to the chain when it gets an owner |
+| `AutoNotify` | `false` | Raises `PropertyChanged` when the value property changes. Set `GenerateValue = true` as well. |
+| `TargetMember` | None | On a constructor: the name of the member that provides the key |
+| `UnsafeTargetChain` | None | Adds a second link to the existing chain with this name, instead of creating a chain |
 
-`Unique` does not turn the underlying chain into a duplicate-rejecting collection. RepeatableRead commits check the selected unique key; callers that manipulate raw chains must preserve their own uniqueness invariant.
+- `Accessibility` can be `PublicGetter` (public getter and link; the setter is as accessible as the member), `Public`, `Protected`, `Private`, or `Inherit` (the same as the member). A partial property keeps its declared accessors.
+- If a member has several links, the value property follows the options of the first one.
+- `UnsafeTargetChain` puts one object into a chain under two keys. Pass the second link explicitly to change it: `chain.Remove(obj, ref obj.OtherLink)`. It is not available for `[TinyhandObject]` models. See [TargetChainTest](https://github.com/archi-Doc/ValueLink/blob/main/xUnitTest/Tests/TargetChainTest.cs).
 
-`PublicGetter` gives the generated value a public getter and inherits setter access from the target. Use `Public` to expose both accessors, or `Protected`, `Private`, or `Inherit` as needed. Getter-only targets do not receive writable value properties. Partial properties retain their declared accessor visibility.
+### `ValueLinkGeneratorOption`
 
-With `AutoLink = false`, manually choose initial membership after assigning the owner. A generated value change can still add or update that link. Constructor attributes can define unkeyed chains or index a member using `TargetMember`. `UnsafeTargetChain` requires compatible key/object types and the correct `ref obj.SomeLink` argument for each shared entry; see [TargetChainTest](xUnitTest/Tests/TargetChainTest.cs). Shared chains cannot be serialized, so `UnsafeTargetChain` is rejected on `[TinyhandObject]` types (CLG038).
+Apply it to one class of the project.
 
-### Generator options
+- `CustomNamespace` changes the namespace of the generated module initializer. The models keep their namespaces.
+- `GenerateToFile` is for debugging the generator. It writes the generated code to the folder `Generated` next to the source file, if the folder exists, instead of compiling it, so the project does not build.
+- `AttachDebugger` has no effect.
 
-Apply `[ValueLinkGeneratorOption]` to a class to set `GenerateToFile` or `CustomNamespace`. `GenerateToFile = true` writes source into an existing `Generated` folder beside that file; otherwise the compiler receives the generated source normally. `CustomNamespace` changes the module initializer namespace, not model namespaces. `AttachDebugger` is currently a reserved option with no effect.
+To read the generated code, set the MSBuild property `EmitCompilerGeneratedFiles` to `true`. The compiler then writes the files to `obj/{Configuration}/{TargetFramework}/generated`.
 
-## Notifications and callbacks
+## Notifications and link callbacks
 
-Use `AutoNotify = true` with `GenerateValue = true` to generate `INotifyPropertyChanged` support. If the model already provides the event, the generator uses it. `PropertyChangedEventName` selects a custom event name. `EqualityComparer<T>.Default` suppresses redundant setter updates and notifications, including repeated floating-point NaN assignments. Generated linked setters cache one immutable `PropertyChangedEventArgs` per property and closed model type. The general-purpose `SetProperty` helper accepts dynamic names and creates arguments when it raises an event.
-
-`ObservableChain<T>` separately implements `INotifyCollectionChanged` and `INotifyPropertyChanged` for collection changes. The chain is the sender of both events. Its notifications run on the calling thread, which for a RepeatableRead commit still holds the owner's lock; UI applications must perform mutations on the appropriate thread. It identifies reference-type objects by identity, so distinct equal-valued records can coexist.
-
-For a link named `Age`, the generator recognizes these optional instance methods:
+`AutoNotify = true` implements `INotifyPropertyChanged` in the model and raises `PropertyChanged` when the value property changes. Three optional methods, found by name, control a link: `{Name}LinkPredicate`, `{Name}LinkAdded`, and `{Name}LinkRemoved`.
 
 ```csharp
-private bool AgeLinkPredicate() => this.age >= 18;
-private void AgeLinkAdded() { /* React to generated insertion. */ }
-private void AgeLinkRemoved() { /* React to generated removal. */ }
+using System;
+using ValueLink;
+
+var members = new Member.GoshujinClass();
+var member = new Member();
+members.Add(member);
+member.PropertyChanged += (_, e) => Console.WriteLine(e.PropertyName);
+
+member.Age = 20; // Age
+Console.WriteLine(members.AdultChain.Count); // 1
+member.Age = 10; // Age
+Console.WriteLine(members.AdultChain.Count); // 0
+
+[ValueLinkObject]
+public partial class Member
+{
+    [Link(Type = ChainType.Ordered, Primary = true, AutoNotify = true, GenerateValue = true)]
+    [Link(Type = ChainType.Ordered, Name = "Adult")] // Contains only adults.
+    public partial int Age { get; set; }
+
+    private bool AdultLinkPredicate()
+    {
+        if (this.Age < 18)
+        {
+            this.Goshujin?.AdultChain.Remove(this); // Returning false does not remove a linked object.
+            return false;
+        }
+
+        return true;
+    }
+}
 ```
 
-The predicate controls generated insertion. Added/removed callbacks accompany generated link operations; direct calls to a chain bypass these model callbacks. Keep them short and account for the calling operation's lock scope. See [AdditionalMethodTest](xUnitTest/Tests/AdditionalMethodTest.cs) and [NotifyPropertyChangedTest](xUnitTest/Tests/NotifyPropertyChangedTest.cs).
+| Method | When it is called |
+| --- | --- |
+| `bool {Name}LinkPredicate()` | Before the generated code adds the object to the chain: when the object gets an owner, and when its value changes. Return `false` to skip the addition. |
+| `void {Name}LinkAdded()` | After such an addition |
+| `void {Name}LinkRemoved()` | After the object left the chain because it left the owner |
+
+- The event contains the name of the value property: `Age` above, but `AgeValue` for a field `age`.
+- The link methods have no parameters, and can be private. Methods of the chains do not call them.
+- A value change calls them even if the object has no owner.
+- With `RepeatableRead`, they are called when a record enters or leaves an owner, but not when `Commit` changes a key.
+- `AutoNotify` does not work on a partial property with `[Key]`, because Tinyhand implements that property. Use a field with `GenerateValue = true` instead.
+- If the model implements `INotifyPropertyChanged` itself, its event is used. Otherwise, the generator adds the event and the helper `SetProperty(ref field, value)` for your other properties.
+- `ObservableChain<T>` reports changes of the collection. Cast it to `INotifyCollectionChanged` to subscribe. Events are raised on the thread that changes the chain.
 
 ## Serialization and journaling
 
-Add `[TinyhandObject]` and `[Key]` attributes to serialize models and their generated owners with [Tinyhand](https://github.com/archi-Doc/Tinyhand). Choose a primary chain that contains all objects. The generated owner serializer preserves supported chain memberships and ordering and restores object ownership.
+Add the attributes of [Tinyhand](https://github.com/archi-Doc/Tinyhand) to serialize an owner with all its objects and chains.
 
 ```csharp
 using System;
 using Tinyhand;
 using ValueLink;
 
-var original = new StoredItem.GoshujinClass();
-original.Add(new StoredItem { Id = 1, Name = "Ada" });
-byte[] bytes = TinyhandSerializer.Serialize(original);
+var items = new StoredItem.GoshujinClass { new StoredItem { Id = 1, Name = "Ada" } };
+byte[] bytes = TinyhandSerializer.Serialize(items);
+
 var restored = TinyhandSerializer.Deserialize<StoredItem.GoshujinClass>(bytes)!;
 Console.WriteLine(restored.IdChain.FindFirst(1)?.Name); // Ada
 
-/// <summary>Represents a serializable item indexed by ID.</summary>
 [TinyhandObject]
 [ValueLinkObject]
 public partial class StoredItem
@@ -249,82 +415,106 @@ public partial class StoredItem
 }
 ```
 
-Initialize ordinary properties before adding objects; use generated setters for later indexed changes. Treat sliding-window capacity and membership as runtime configuration to restore explicitly. See [SerializationContractTest](xUnitTest/Tests/Coverage/SerializationContractTest.cs) for round trips, cloning, and independent memberships.
+- Only the objects in the primary chain are saved, together with the contents and the order of each chain.
+- Chains are saved by name. When the data does not contain a chain, for example a new or renamed one, the chain gets all objects, unless `AutoLink = false`.
+- `SlidingList` chains are not saved. Call `Resize` and add the objects again after deserialization.
+- To use an owner as a member of another `[TinyhandObject]`, let Tinyhand know the generated type: declare `[TinyhandObject(External = true)] public partial class GoshujinClass;` in the model.
 
-`[TinyhandObject(Structural = true)]` enables structural/journal integration. Use a primary chain and a unique keyed link, then connect the owner to an `IStructuralRoot` implementation. Generated operations can record changes, but storage, journal persistence, and replay are supplied by the host application. Serializing an owner alone does not provide durable storage. See [JournalTest](xUnitTest/Tests/JournalTest.cs).
-
-## NativeAOT
-
-ValueLink generates static Tinyhand formatter registrations for owners, including closed generic models, private nested models, and unions. It does not construct owner formatters through runtime reflection. The library enables .NET trimming and AOT analyzers with `IsAotCompatible`.
-
-ValueLink references the published **Tinyhand 0.149.0** package, which includes the static registration fixes for unresolved and anonymous types. Restore and build normally.
-
-On a host with the [NativeAOT prerequisites](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/), publish and run the smoke test:
-
-```powershell
-dotnet publish NativeAotTest/NativeAotTest.csproj -c Release -r win-x64 -o artifacts/native-aot/publish
-./artifacts/native-aot/publish/NativeAotTest.exe
-```
-
-Windows x64 has been verified locally. The CI workflow also includes Linux x64; use `linux-x64` and run the executable without `.exe` on Linux. Always test the published executable; `dotnet test` alone verifies JIT execution.
-
-Closed generic types must be discoverable at compilation time. Explicit `[assembly: TinyhandRegister(typeof(MyModel<int>))]` roots cover types used only through external generic helpers. Containing types needed to access private generic arguments must be partial. When another generated model stores a collection of owners, declare the owner as a partial class with `[TinyhandObject(External = true)]` so Tinyhand can resolve its type before ValueLink runs; see [NativeContracts](NativeAotTest/NativeContracts.cs).
+`[TinyhandObject(Structural = true)]` also records changes in a journal. It needs a primary and a unique link, and an `IStructuralRoot` that stores the journal, such as [CrystalData](https://github.com/archi-Doc/CrystalData). ValueLink itself does not save anything. See [JournalTest](https://github.com/archi-Doc/ValueLink/blob/main/xUnitTest/Tests/JournalTest.cs).
 
 ## Isolation
 
-| Mode | Model |
-| --- | --- |
-| `None` | Caller controls all synchronization |
-| `Serializable` | Generated owner provides `LockObject`; callers lock compound reads and mutations |
-| `ReadCommitted` | Keyed owner delegates data retrieval and locking to `IDataLocker<TData>` adapters |
-| `RepeatableRead` | Record classes publish updated copies through exclusive writers |
+| `Isolation` | Use it when | How it works |
+| --- | --- | --- |
+| `None` | One thread uses the owner, or you have your own lock | No synchronization |
+| `Serializable` | Several threads share the owner | You take one lock for all reads and writes |
+| `RepeatableRead` | Readers need objects that never change under them | A writer edits a copy of a record and publishes it |
+| `ReadCommitted` | Objects stand for data that is loaded on demand, such as files | An adapter in each object loads and locks the data |
+
+| | `None` | `Serializable` | `RepeatableRead` | `ReadCommitted` |
+| --- | --- | --- | --- | --- |
+| Model | Class or record | Class or record | Record with a parameterless constructor | Class that implements `IDataLocker<TData>` |
+| Unique link | Optional | Optional | Required | Required |
+| Type of `owner.LockObject` | None | `Arc.Threading.SemaphoreLock` | `System.Threading.Lock` | `System.Threading.Lock` |
+| Add | `owner.Add(obj)` | `owner.Add(obj)` in the lock | `owner.Add(record)`, `owner.TryLock(key, GetOrCreate)` | `owner.TryLock(key, GetOrCreate)` |
+| Read | Any | Any, in the lock | `owner.TryGet(key)` | `owner.TryGet(key)` |
+| Change | Value property | Value property in the lock | `owner.TryLock(key)`, `Commit()` | `owner.TryLock(key, GetOnly)` |
+| Remove | `owner.Remove(obj)` | `owner.Remove(obj)` in the lock | `owner.Remove(record)`, `writer.Delete()` | `owner.Delete(key)` |
+
+- With every level except `None`, use the chains, `Count`, and `foreach` only in the lock: `using (owner.LockObject.EnterScope())`. `owner.GetArray()` takes the lock and returns a copy of the primary chain.
+- `ValueLinkSettings.LockTimeout` is the timeout for the methods without a timeout parameter, except the synchronous `TryLock`. It applies to the whole process, and the default is 1 second.
+
+`AcquisitionMode` controls what `TryLock` does:
+
+| Mode | The key exists | The key does not exist |
+| --- | --- | --- |
+| `GetOnly` | Gets the object | Fails |
+| `GetOrCreate` | Gets the object | Creates an object |
+| `CreateOnly` | Fails | Creates an object |
+| `GetOnlyIgnoreState` | Like `GetOnly`, but also locks data with the flag `DataControlState.NotLockable`, if the adapter supports it | Fails |
 
 ### Serializable
 
-Protect collection operations and indexed mutations with the owner's lock. For a model configured with `Isolation = IsolationLevel.Serializable`:
-
 ```csharp
-using (owner.LockObject.EnterScope())
+using System;
+using System.Threading.Tasks;
+using ValueLink;
+
+var orders = new Order.GoshujinClass();
+await Parallel.ForAsync(0, 100, async (id, cancellationToken) =>
 {
-    // Read or mutate this owner's chains and objects here.
+    using (await orders.LockObject.EnterScopeAsync()) // EnterScope() in synchronous code.
+    {
+        orders.Add(new Order { Id = id });
+    }
+});
+
+using (orders.LockObject.EnterScope())
+{
+    Console.WriteLine(orders.IdChain.Last?.Id); // 99
+}
+
+Console.WriteLine(orders.GetArray().Length); // 100
+
+[ValueLinkObject(Isolation = IsolationLevel.Serializable)]
+public partial class Order
+{
+    [Link(Type = ChainType.Ordered, Primary = true)]
+    public int Id { get; set; }
 }
 ```
 
-`GetArray()` takes a snapshot under the lock and copies object references. The Serializable `LockObject` is a non-reentrant semaphore: call `GetArray()` outside an already-held owner lock. Storage lifecycle operations also synchronize their work. Coordinate both owners when transferring objects between them.
-
-### ReadCommitted
-
-Configure a unique key and implement `IDataLocker<TData>` on the linked adapter. The generated owner supplies `GetObject`, `TryGet`, `TryLock`, `TryDelete`, `ForEach`, and `GetArray`. Timeouts, cancellation tokens, and optional factories are forwarded to the adapter, which implements data storage and locking.
-
-`TryLock` returns `ValueTask<DataScope<TData>>`. Inspect `Result` for `Retrieved`, `Created`, or a failure, and dispose the scope to release its lock. `IsValid` requires a live lock and non-null data, including for value-type data; it becomes false after release. `Result` remains available after disposal. Repeated disposal of the same variable is safe, but do not dispose multiple copies of this mutable struct. `UnlockAndDelete` releases the lock and requests deletion through the associated storage object. Both release operations invalidate the scope before calling adapters, including when an adapter throws.
-
-Protected objects delay deletion unless forced. Store/release and delete operations propagate through Tinyhand structural objects. See [ReadCommittedContractTest](xUnitTest/Tests/Coverage/ReadCommittedContractTest.cs) for an in-memory adapter and lifecycle examples.
+- `Add`, `Remove`, value properties, and chains do not take the lock; take it around them.
+- `GetArray`, serialization of the owner, and synchronization take the lock themselves. The lock is not reentrant, so calling them in the lock causes a deadlock.
+- `SemaphoreLock` does not work with the `lock` statement.
 
 ### RepeatableRead
-
-Use a partial record class with a unique keyed link. Acquire a writer, change its properties, call `Commit`, and dispose it. `Commit` returns the published record, or `null` if it cannot publish, such as on a unique-key conflict. Disposing without a commit discards unpublished edits.
-
-Writer reads and unchanged assignments for fields and auto-properties avoid copying the record. Custom accessors still run on the editable copy, preserving their side effects. The first changed assignment or explicit access to `Instance` creates the editable copy. `Rollback` discards pending edits while retaining the writer lock. A commit updates every keyed index attached to a changed member; reverting to the original unique key does not conflict with the record itself. Repeated `Dispose` calls are safe; other writer operations throw `ObjectDisposedException` after disposal. A writer is for one caller and must not be used concurrently.
 
 ```csharp
 using System;
 using ValueLink;
 
 var accounts = new Account.GoshujinClass();
-using (var writer = await accounts.TryLockAsync(1, AcquisitionMode.GetOrCreate))
+using (var writer = accounts.TryLock(1, AcquisitionMode.GetOrCreate))
 {
-    if (writer is null)
+    if (writer is not null)
     {
-        throw new InvalidOperationException("The account could not be acquired.");
+        writer.Balance = 100;
+        writer.Commit();
     }
-
-    writer.Balance = 100;
-    Account published = writer.Commit()
-        ?? throw new InvalidOperationException("The account could not be committed.");
-    Console.WriteLine(published.Balance); // 100
 }
 
-/// <summary>Represents an account updated through a repeatable-read writer.</summary>
+var before = accounts.TryGet(1)!;
+using (var writer = await accounts.TryLockAsync(1))
+{
+    if (writer is not null)
+    {
+        writer.Balance += 50;
+        Account? after = writer.Commit(); // Publishes a new record.
+        Console.WriteLine($"{before.Balance}, {after?.Balance}"); // 100, 150
+    }
+}
+
 [ValueLinkObject(Isolation = IsolationLevel.RepeatableRead)]
 public partial record Account
 {
@@ -335,17 +525,121 @@ public partial record Account
 }
 ```
 
-Readers retain the record version they acquired. Record copies are shallow: clone a mutable list, array, or nested object before changing it through the writer. Do not mutate a published record or a shared reference directly.
+- All changes go through a writer. It has a property for each writable member of the record: a field `id` becomes `writer.Id`. The record itself has no value properties, its links are private, and its `Goshujin` is read-only.
+- Use private setters in the record, as above, so that nobody changes a published record by accident.
+- One writer at a time can edit a record. `TryLock` waits until the record is free. `TryLockAsync` returns `null` after the timeout, and throws an `OperationCanceledException` if it is canceled. Both return `null` if the mode does not allow the operation.
+- `Commit()` returns the published record, or `null` if it cannot publish, for example because another record has the unique key. After `null`, the changes are kept: correct them and commit again, or discard them with `Rollback()`.
+- You can use the writer for several commits. `Dispose()` discards changes that are not committed.
+- `Delete()` followed by `Commit()` deletes the record. `writer.Goshujin = other` followed by `Commit()` moves it to another owner.
+- `owner.Add(record)` publishes and returns a copy, or returns `null` if the key exists. Continue with the returned record, not with the argument. `owner.Remove(record)` needs the current version of the record, and otherwise returns `null`.
+- Older records stay readable, but their `State` is `Obsolete`, and `record.TryLock()` returns `null`. Call `owner.TryLock(key)` to edit the current record.
+- A record that `TryLock` creates is visible to other threads before the first commit. Its `State` is `Created`.
+- Copies are shallow, so all versions of a record share its lists and other objects. Replace such a member instead of changing it: `writer.Tags = [.. writer.Tags, "new"]`.
 
-`TryGet` retrieves a record. `TryLock` waits synchronously for a writer; `TryLockAsync` supports a timeout and cancellation token. A timeout returns `null`; cancellation while waiting propagates as `OperationCanceledException`. Overloads without a timeout use `ValueLinkSettings.LockTimeout`. Direct chain reads still require the owner lock or a snapshot.
+### ReadCommitted
 
-Both keyed isolation modes use `AcquisitionMode.GetOnly`, `GetOrCreate`, and `CreateOnly`. `GetOnlyIgnoreState` requests adapter-specific state handling; it does not bypass an invalid owner or create missing data.
+Each object is an adapter for data of the type `TData`. [CrystalData](https://github.com/archi-Doc/CrystalData) has such an adapter for files: derive the model from `StoragePoint<TData>`. The next example is a minimal adapter that keeps the data in memory.
 
-## Incremental synchronization
+```csharp
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using Arc.Threading;
+using Tinyhand;
+using ValueLink;
 
-**Integrality** compares cached hashes, requests differing objects, and integrates responses. Enable `[ValueLinkObject(Integrality = true)]` together with `[TinyhandObject]`, a unique unmanaged struct key such as `int`, and `None` or `Serializable` isolation. Structs containing managed references are rejected because keys are copied as raw bytes.
+var notes = new NotePoint.GoshujinClass();
+using (var scope = await notes.TryLock(1, AcquisitionMode.GetOrCreate))
+{
+    Console.WriteLine(scope.Result); // Created
+    if (scope.IsValid)
+    {// The data is locked until the scope is disposed.
+        scope.Data.Text = "Hello";
+    }
+}
 
-This local broker demonstrates the request/response contract; replace it with your transport as needed:
+Console.WriteLine((await notes.TryGet(1))?.Text); // Hello
+Console.WriteLine(await notes.Delete(1)); // Deleted
+
+public class Note
+{
+    public string Text { get; set; } = string.Empty;
+}
+
+[ValueLinkObject(Isolation = IsolationLevel.ReadCommitted)]
+public partial class NotePoint : IDataLocker<Note>, IDataUnlocker, IStructuralObject
+{
+    private readonly SemaphoreLock semaphore = new();
+    private byte protectionState;
+    private Note? note;
+
+    [Link(Type = ChainType.Unordered, Primary = true, Unique = true)]
+    public int Id { get; private set; }
+
+    public IStructuralRoot? StructuralRoot { get; set; }
+
+    public IStructuralObject? StructuralParent { get; set; }
+
+    public int StructuralKey { get; set; }
+
+    public ref byte GetProtectionStateRef() => ref this.protectionState;
+
+    public ValueTask<Note?> TryGet(TimeSpan timeout, CancellationToken cancellationToken) => new(this.note);
+
+    public async ValueTask<DataScope<Note>> TryLock(AcquisitionMode mode, TimeSpan timeout, CancellationToken cancellationToken, Func<IStructuralObject, Note>? factory)
+    {
+        if (!await this.semaphore.EnterAsync(timeout, cancellationToken))
+        {
+            return new(DataScopeResult.Timeout);
+        }
+
+        if (!ObjectProtectionStateHelper.TryProtect(ref this.protectionState))
+        {// Already deleted.
+            this.semaphore.Exit();
+            return new(DataScopeResult.Obsolete);
+        }
+
+        var result = this.note is null ? DataScopeResult.Created : DataScopeResult.Retrieved;
+        this.note ??= factory?.Invoke(this) ?? new();
+        return new(result, this.note, this, this);
+    }
+
+    public void Unlock()
+    {// Called when the scope is disposed.
+        ObjectProtectionStateHelper.Unprotect(ref this.protectionState);
+        this.semaphore.Exit();
+    }
+
+    public bool UnlockAndDelete()
+    {// Called by DataScope.UnlockAndDelete(), which then deletes this object.
+        this.Unlock();
+        return true;
+    }
+
+    public Task DeletePoint(DateTime forceDeleteAfter, bool writeJournal)
+    {
+        this.note = null;
+        return Task.CompletedTask;
+    }
+
+    public DataControlState GetControlState() => DataControlState.None;
+
+    public void SetControlState(DataControlState state)
+    {
+    }
+}
+```
+
+- `TryLock` always returns a `DataScope<TData>`. Check `IsValid` before you use `Data`. `Result` gives the reason for a failure, such as `NotFound`, `AlreadyExists`, or `Timeout`.
+- Dispose the scope to release the data. `DataScope<TData>` is a mutable struct: do not copy it.
+- `TryGet` returns the data without keeping it locked, or `null` if the key does not exist.
+- The owner has no `Add`, `Remove`, or `foreach`. To visit all objects, use `notes.GetArray()` or `notes.ForEach(action)`.
+- `Delete(key)` waits while the data is locked. Pass a UTC time as `forceDeleteAfter` to limit the wait. `scope.UnlockAndDelete()` releases the data and deletes the object.
+- The owner passes the timeout, the cancellation token, and the factory to the adapter, which decides how to use them.
+
+## Synchronization (Integrality)
+
+`Integrality<TGoshujin, TObject>` makes a local owner equal to a source owner, usually on another computer. It compares hashes and transfers only the objects that differ. The model needs `Integrality = true`, `[TinyhandObject]`, a unique link with an unmanaged struct key such as `int` or `Guid`, and the isolation level `None` or `Serializable`.
 
 ```csharp
 using System;
@@ -354,29 +648,28 @@ using Tinyhand;
 using ValueLink;
 using ValueLink.Integrality;
 
-var source = new SyncItem.GoshujinClass();
-var target = new SyncItem.GoshujinClass();
-source.Add(new SyncItem { Id = 1, Name = "Ada" });
+var source = new SyncItem.GoshujinClass { new SyncItem { Id = 1, Name = "Ada" }, new SyncItem { Id = 2, Name = "Bea" } };
+var target = new SyncItem.GoshujinClass { new SyncItem { Id = 3, Name = "Old" } };
 var engine = new Integrality<SyncItem.GoshujinClass, SyncItem>
 {
     MaxItems = 1_000,
     RemoveIfItemNotFound = true,
 };
 
+// The delegate sends a request to the source and returns its response.
+// In an application, send the request over the network and call Differentiate on the other side.
 var result = await engine.Integrate(target, (request, cancellationToken) =>
-{
-    cancellationToken.ThrowIfCancellationRequested();
-    return Task.FromResult(engine.Differentiate(source, request));
-});
-Console.WriteLine(result.Result); // Success
+    Task.FromResult(engine.Differentiate(source, request)));
 
-/// <summary>Represents an item synchronized by a unique ID.</summary>
+Console.WriteLine($"{result.Result}, {result.IntegratedCount}"); // Success, 2
+Console.WriteLine(string.Join(", ", target.IdChain.Keys)); // 1, 2
+
 [TinyhandObject]
 [ValueLinkObject(Integrality = true)]
 public partial class SyncItem
 {
     [Key(0)]
-    [Link(Type = ChainType.Unordered, Primary = true, Unique = true)]
+    [Link(Type = ChainType.Ordered, Primary = true, Unique = true)]
     public int Id { get; set; }
 
     [Key(1)]
@@ -384,49 +677,106 @@ public partial class SyncItem
 }
 ```
 
-`MaxItems` limits reported keys and new items; `RemoveIfItemNotFound` removes local entries absent from the remote key list. `MaxResponseLength` limits object-response packets, not probe responses. `MaxIterationCount` limits object-request iterations after probing. Override `Validate` to accept/reject incoming objects and `Trim` for application-specific removal; the default `Trim` removes nothing. `Serializable` owners call both under their non-reentrant owner lock, so do not acquire it again or call `GetArray` inside them.
+| Member | Description |
+| --- | --- |
+| `MaxItems` | The maximum number of objects that the source reports and the local owner accepts |
+| `RemoveIfItemNotFound` | Removes the local objects that the source did not report |
+| `MaxIterationCount` | The maximum number of object requests in one run. The default is 3. |
+| `MaxResponseLength` | The maximum size of a response with objects, in bytes. The default is about 4 MiB. |
+| `Validate(owner, newItem, oldItem)` | Override it to accept or reject each received object |
+| `Trim(owner, integratedCount)` | Override it to remove objects after a run |
+| `IntegrateObject(owner, obj)` | Adds or replaces a single object that you received in another way |
 
-The broker transfers ownership of its returned `BytePool.RentedMemory` to the engine. When calling `Differentiate` outside a broker, return that buffer after use. Request bytes are valid only until the broker task completes.
+- The result is `Success` if both owners have the same hash, and `Incomplete` if differences remain; you can run it again. `InvalidData` means a broken packet. An unsuccessful run can still have changed some objects.
+- Use an `Ordered` chain for the unique link. The hash depends on the order of the unique chain, so equal contents in an `Unordered` chain can give `Incomplete`.
+- Set `MaxItems` to at least the number of objects in the source. Otherwise, `RemoveIfItemNotFound` also removes local objects that the source has but did not report.
+- Hashes are cached. Value properties reset them. After another change, such as `item.Name = "New"`, call `((IIntegralityObject)item).ClearIntegralityHash()`.
+- The request buffer is valid until the delegate completes. The response buffer then belongs to the engine. If you call `Differentiate` elsewhere, for example in a server, call `Return()` on its result after you have sent it.
+- Exceptions and cancellation in the delegate propagate to the caller.
+- A changed object is replaced by a new instance; the old instance loses its owner.
+- Do not run two integrations of the same owner at the same time.
 
-Integration may make partial changes before returning an incomplete/error result. Error responses retain the iteration and integration counts completed so far. Broker exceptions and cancellation propagate. Serialize concurrent runs targeting the same owner. Reported counts cover integration and trimming, but exclude removals during key comparison; `IsModified` is not a complete change log. Generated link setters, including Tinyhand partial-property update hooks, invalidate both object and owner hashes. After directly changing serialized fields, ordinary properties, or nested mutable content, call `((IIntegralityObject)item).ClearIntegralityHash()` yourself.
+## NativeAOT
+
+ValueLink supports trimming and NativeAOT. The generated code registers the Tinyhand formatters statically, without runtime reflection.
+
+- The compiler must see each closed generic type. If only an external generic method uses it, register it: `[assembly: TinyhandRegister(typeof(MyModel<int>))]`.
+- If a private type is used as a type argument, the types that contain it must be `partial`.
+
+This repository has a smoke test. It needs the [NativeAOT prerequisites](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/), and CI runs it on Windows and Linux:
+
+```powershell
+dotnet publish NativeAotTest/NativeAotTest.csproj -c Release -r win-x64 -o artifacts/native-aot/publish
+./artifacts/native-aot/publish/NativeAotTest.exe
+```
+
+## Common mistakes
+
+| Mistake | Result | Correct way |
+| --- | --- | --- |
+| Writing directly to a linked field or an ordinary linked property | The object stays under its old key | Use the value property or a partial property |
+| Changing a chain or its owner in a `foreach` over it | `InvalidOperationException`; `ListChain` does not detect it and gives wrong results | Enumerate a copy: `chain.ToArray()` |
+| Expecting `Unique = true` to reject duplicate keys | Owners with `None` and `Serializable` accept them | Check `ContainsKey(key)` before `Add` |
+| Using `chain.Remove(obj)`, `Dequeue()`, or `chain.Clear()` to delete objects | They stay in the other chains and keep their owner | Call `owner.Remove(obj)` |
+| Copying a linked record with `with` and using the copy | The copy shares the links of the original and damages the chains | Create a new object, or use `RepeatableRead` |
+| Comparing linked records with `==` | The generated members are compared as well | Implement `Equals` and `GetHashCode` in the record |
+| Using an owner with `None` from several threads | Chains are damaged | Select an [isolation level](#isolation), or use your own lock |
+
+## Diagnostics
+
+| ID | Cause and solution |
+| --- | --- |
+| CLG001, CLG002 | Make the model and the types that contain it `partial`. |
+| CLG003 | An argument of an attribute has the wrong type. |
+| CLG004 | A generated name already exists. Set `Name`, `GoshujinClassName`, or `GoshujinPropertyName`. |
+| CLG005 | A value property needs a writable member, not a `readonly`, getter-only, or `init` member. |
+| CLG008, CLG009 | The chain type or `AutoNotify` needs a member. Set `TargetMember` on a constructor. |
+| CLG010 | Set `Name` on the constructor link. |
+| CLG011 (warning) | Implement `INotifyPropertyChanged` in the model itself, not in its base class. |
+| CLG012 (warning), CLG013, CLG014 | A chain name is too long, used twice, or contains a null character. |
+| CLG015 (warning) | Set `Primary = true` on the link that contains every object. |
+| CLG016 (warning) | Add `[Key]` or `[MemberNameAsKey]` to the linked member to serialize it. |
+| CLG017 | A model cannot inherit from another model. |
+| CLG018, CLG019, CLG021 | `TargetMember` is only for constructors, and needs the name of an accessible member that is not `init`. |
+| CLG022 (warning) | Set `GenerateValue = true` together with `AutoNotify`. |
+| CLG023, CLG035 | `Structural = true` needs a unique link and a primary link. |
+| CLG024, CLG026, CLG027 | `RepeatableRead` needs a record class, a parameterless constructor, and a unique link. |
+| CLG025 | `WriterClass`, `writerSemaphore`, and `TryLockAsync` are reserved names in a `RepeatableRead` model. |
+| CLG028 | `Unique` is only for `Ordered`, `ReverseOrdered`, and `Unordered` chains. |
+| CLG029, CLG030, CLG038 | `UnsafeTargetChain` needs an existing chain with the same key type, in a model without `[TinyhandObject]`. |
+| CLG031, CLG032, CLG033 | `Integrality` needs a unique link with an unmanaged struct key, the level `None` or `Serializable`, and `[TinyhandObject]`. |
+| CLG034 | A `ReadCommitted` model must implement `IDataLocker<TData>`. |
+| CLG036, CLG037 | Make the types that contain a private type argument `partial`, or avoid endless generic recursion. |
 
 ## Performance
 
-Choose chains for the operations you need and add only the indexes you use. Embedded links avoid searching for an object's node when removing it. Each additional chain consumes memory and adds work to ownership changes or indexed updates. Record writers allocate copies, and callbacks or serialization can dominate collection costs.
+- Each chain costs memory in every object, and time for every addition and value change. Create only the chains that you use.
+- `foreach` over a chain, `Enumerate(key)`, `Keys`, and `Objects` does not allocate. `foreach` over the owner, LINQ, and `KeyObjectPairs` allocate an enumerator.
+- Ordered, linked list, queue, and stack chains allocate a node for each added object. The other chains allocate only when they grow.
+- A `RepeatableRead` writer copies the record at the first change. Reading and unchanged values do not copy it.
 
-Measure against representative workloads using the benchmarks in this repository:
+Measure your own workload with a Release build. The repository contains benchmarks:
 
 ```shell
 dotnet run --project Benchmark/Benchmark.csproj -c Release -- --filter "*ChainMaintenanceBenchmark*"
-dotnet run --project Benchmark/Benchmark.csproj -c Release -- --filter "*AllocationBenchmark*"
 ```
-
-Use Release builds and compare both timings and allocations. Results depend on runtime, hardware, collection size, key distribution, and enabled features.
-
-Ordered, unordered, and sliding `ICollection.CopyTo` operations use struct enumerators without boxing. Concrete chain enumeration also avoids boxing where the chain exposes a struct enumerator; enumerating through an interface may allocate. Pooled `ClearAll` snapshots and notification caches remove repeated temporary allocations after warm-up. Observable chains create collection event arguments only while the event has subscribers, and list chains allocate their storage when the first object is added. Pool misses, collection growth, ordered/linked nodes, delivered collection events, and record edits can still allocate. These optimizations do not make every operation allocation-free.
 
 ## Build and tests
 
-Run from the repository root:
-
 ```shell
-dotnet restore ValueLink.slnx
-dotnet build ValueLink.slnx -c Release --no-restore
-dotnet test --project xUnitTest/xUnitTest.csproj -c Release --timeout 60s
-dotnet test --solution ValueLink.slnx -c Debug --timeout 60s
+dotnet build ValueLink.slnx -c Release
+dotnet test --solution ValueLink.slnx -c Release
 ```
 
-The suite uses xUnit v3 and Microsoft.Testing.Platform, configured in `global.json`; use the `--project` or `--solution` switch. It exercises chains, ownership, serialization, isolation, synchronization, and source generation. See the [test coverage map](xUnitTest/README.md) for contracts and limitations.
+The tests use xUnit v3 on Microsoft.Testing.Platform. The [test guide](https://github.com/archi-Doc/ValueLink/blob/main/xUnitTest/README.md) lists the tested contracts.
 
-| Project | Purpose |
+| Project | Content |
 | --- | --- |
-| `ValueLink` | Public attributes, chains, isolation, and synchronization APIs |
-| `ValueLinkGenerator` | Roslyn source generator |
-| `xUnitTest` | Contract, integration, and regression tests |
-| `NativeAotTest` | Native executable sharing behavioral checks with xUnit |
-| `NativeAotModels` | Cross-assembly generic fixtures for native and xUnit checks |
-| `QuickStart` | Runnable usage examples |
-| `Playground` | Development experiments and storage adapter examples |
-| `Benchmark` | BenchmarkDotNet performance experiments |
+| `ValueLink` | Attributes, chains, isolation, and synchronization |
+| `ValueLinkGenerator` | Source generator |
+| `xUnitTest`, `NativeAotTest`, `NativeAotModels` | Tests, and their NativeAOT version |
+| `QuickStart`, `Playground`, `Benchmark` | Examples, experiments, and benchmarks |
 
-ValueLink is distributed under the [MIT license](LICENSE).
+## License
+
+ValueLink is released under the [MIT license](https://github.com/archi-Doc/ValueLink/blob/main/LICENSE).

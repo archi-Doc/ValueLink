@@ -10,9 +10,9 @@ using Arc.Collections;
 namespace ValueLink.Integrality;
 
 /// <summary>
-/// Sends a synchronization request and transfers ownership of the response buffer to the engine.
+/// Sends a request to the source owner, and returns its response.
 /// </summary>
-/// <param name="request">Request bytes valid only until the returned task completes.</param>
-/// <param name="cancellationToken">The cancellation token to forward to the transport.</param>
-/// <returns>A response buffer that the engine will return after processing.</returns>
+/// <param name="request">The request. Its memory is valid only until the returned task completes.</param>
+/// <param name="cancellationToken">The token that was passed to <see cref="Integrality{TGoshujin, TObject}.Integrate"/>.</param>
+/// <returns>The response that <see cref="Integrality{TGoshujin, TObject}.Differentiate"/> created on the source side. The caller returns its memory to the pool, so do not use it afterwards. An empty response means <see cref="IntegralityResult.InvalidData"/>.</returns>
 public delegate Task<BytePool.RentedMemory> IntegralityBrokerDelegate(ReadOnlyMemory<byte> request, CancellationToken cancellationToken);

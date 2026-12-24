@@ -5,49 +5,59 @@ using System.Collections;
 namespace ValueLink;
 
 /// <summary>
-/// Defines ownership and chain-management operations for linked objects.
+/// The owner of linked objects (goshujin means master in Japanese). Every generated <c>GoshujinClass</c> implements it.
 /// </summary>
+/// <remarks>
+/// The methods do not take the lock of the owner. If the owner has one, hold it while you call them.
+/// </remarks>
 public interface IGoshujin
 {
     /// <summary>
-    /// Clears all chain memberships while preserving owner references. Acquire the owner lock when synchronization is required.
+    /// Removes all objects from all chains. The objects keep this owner; use <see cref="ClearAll"/> or <c>Remove</c> to release them.
     /// </summary>
     void ClearChains();
 
     /// <summary>
-    /// Removes primary-chain objects from every chain and resets their owner references. Acquire the owner lock when required.
+    /// Removes every object of the primary chain from this owner and from all chains.
     /// </summary>
-    /// <remarks>
-    /// Generated owners support this only with a primary chain and None or Serializable isolation;
-    /// other configurations throw NotImplementedException.
-    /// </remarks>
+    /// <exception cref="System.NotImplementedException">The model has no primary link, or its isolation level is not <see cref="IsolationLevel.None"/> or <see cref="IsolationLevel.Serializable"/>.</exception>
     void ClearAll();
 
     /// <summary>
-    /// Gets an <see cref="IEnumerable"/> that iterates through the objects managed by the Goshujin.
+    /// Returns the objects of the primary chain.
     /// </summary>
-    /// <returns>An <see cref="IEnumerable"/> for the objects in the Goshujin.</returns>
+    /// <returns>The objects. Empty if the model has no primary link.</returns>
     IEnumerable EnumerateObjects();
 }
 
 /// <summary>
-/// Defines ownership and chain-management operations for linked objects.
+/// An owner that can add and remove objects directly. Generated owners with <see cref="IsolationLevel.None"/> and <see cref="IsolationLevel.Serializable"/> implement it.
 /// </summary>
-/// <typeparam name="TObject">The type of the object to be managed by the Goshujin.</typeparam>
+/// <typeparam name="TObject">The type of the objects.</typeparam>
+/// <remarks>
+/// The methods do not take the lock of the owner. With <see cref="IsolationLevel.Serializable"/>, hold it while you call them.
+/// </remarks>
 public interface IGoshujin<TObject> : IGoshujin
     where TObject : class
 {
     /// <summary>
-    /// Add an object to the Goshujin.
+    /// Adds an object to this owner and to its chains, except those with <see cref="LinkAttribute.AutoLink"/> = <see langword="false"/>.
     /// </summary>
+    /// <remarks>
+    /// The same as <c>obj.Goshujin = owner</c>. The object first leaves its previous owner. Nothing happens if this is already the owner of the object.<br/>
+    /// Objects with the same unique key are not rejected.
+    /// </remarks>
     /// <param name="obj">The object to add.</param>
     void Add(TObject obj);
 
     /// <summary>
-    /// Remove an object from the Goshujin.
+    /// Removes an object from this owner and from all chains.
     /// </summary>
+    /// <remarks>
+    /// The same as <c>obj.Goshujin = null</c>, if this is the owner of the object.
+    /// </remarks>
     /// <param name="obj">The object to remove.</param>
-    /// <returns>True if the object is removed successfully; otherwise, false.</returns>
+    /// <returns><see langword="true"/> if the object was removed; <see langword="false"/> if this is not the owner of the object.</returns>
     bool Remove(TObject obj);
 
     /*/// <summary>

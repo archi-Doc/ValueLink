@@ -3,13 +3,13 @@
 namespace ValueLink;
 
 /// <summary>
-/// Exposes whether an object belongs to a chain.
+/// The position of an object in a chain. The <c>Link</c> structs of all chains implement it.
 /// </summary>
-/// <typeparam name="T">The type of the object to be linked.</typeparam>
+/// <typeparam name="T">The type of the objects.</typeparam>
 public interface ILink<T>
 {
     /// <summary>
-    /// Gets a value indicating whether an object is linked.
+    /// Gets a value indicating whether the object is in the chain.
     /// </summary>
     bool IsLinked { get; }
 }

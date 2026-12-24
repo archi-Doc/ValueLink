@@ -102,11 +102,13 @@ public class Member
 
     public void GenerateReaderProperty(ScopingStringBuilder ssb, string disposedIdentifier)
     {
+        ssb.AppendLine($"/// <summary>Gets <c>{this.Object.SimpleName}</c> of the edited copy.</summary>");
         ssb.AppendLine($"public {this.Object.TypeObjectWithNullable?.FullNameWithNullable} {this.GeneratedName} {{ get {{ ObjectDisposedException.ThrowIf(this.{disposedIdentifier}, this); return {this.ReadInstance}.{this.Object.SimpleName}; }} }}");
     }
 
     public void GenerateWriterProperty(ScopingStringBuilder ssb, string disposedIdentifier)
     {
+        ssb.AppendLine($"/// <summary>Gets or sets <c>{this.Object.SimpleName}</c> of the edited copy.</summary>");
         using (var scopeProperty = ssb.ScopeBrace($"public {this.Object.TypeObjectWithNullable?.FullNameWithNullable} {this.GeneratedName}"))
         {
             ssb.AppendLine($"get {{ ObjectDisposedException.ThrowIf(this.{disposedIdentifier}, this); return {this.ReadInstance}.{this.Object.SimpleName}; }}");

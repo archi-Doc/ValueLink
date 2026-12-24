@@ -5,45 +5,45 @@ using System.Threading;
 namespace ValueLink;
 
 /// <summary>
-/// Tracks active writers and the release state of a repeatable-read owner.
+/// Counts the writers of an owner with <see cref="IsolationLevel.RepeatableRead"/>, so that a storage library can release the owner when it is not in use. For generated code and storage libraries.
 /// </summary>
 /// <remarks>
-/// Hold LockObject when calling methods without a LockAnd prefix or changing State or AcquisitionCount directly.
+/// Hold <see cref="LockObject"/> while you use the members, except for the methods whose names begin with <c>LockAnd</c>, which take it themselves.
 /// </remarks>
 public interface IRepeatableReadSemaphore
 {
     /// <summary>
-    /// Gets the lock protecting owner state and writer counts.
+    /// Gets the lock that protects the owner and the members of this interface.
     /// </summary>
     public Lock LockObject { get; }
 
     /// <summary>
-    /// Gets or sets the owner's lifecycle state while holding LockObject.
+    /// Gets or sets the state of the owner.
     /// </summary>
     public GoshujinState State { get; set; } // Lock:LockObject
 
     /// <summary>
-    /// Gets or sets the active acquisition count while holding LockObject.
+    /// Gets or sets the number of references, which is usually the number of writers that are not disposed.
     /// </summary>
     public int AcquisitionCount { get; set; } // Lock:LockObject
 
     /// <summary>
-    /// Gets a value indicating whether the owner still accepts acquisitions.
+    /// Gets a value indicating whether the owner accepts new writers.
     /// </summary>
     public bool IsValid
         => this.State == GoshujinState.Valid;
 
     /// <summary>
-    /// Gets a value indicating whether the owner is valid and has no active acquisitions.
+    /// Gets a value indicating whether the owner is valid and has no references, so that it can be released.
     /// </summary>
     public bool CanRelease
         => this.State == GoshujinState.Valid && this.AcquisitionCount == 0;
 
     /// <summary>
-    /// Acquires at most one reference for this counter, or releases it if the owner is invalid.
+    /// Makes sure that the caller has a reference to the owner.
     /// </summary>
-    /// <param name="count">The count of resources acquired at the current moment.</param>
-    /// <returns>true: success, false: failure/invalid.</returns>
+    /// <param name="count">The number of references that the caller has. It becomes 1 if it was 0, and 0 if the owner is not valid.</param>
+    /// <returns><see langword="true"/> if the caller has a reference; <see langword="false"/> if the owner is not valid.</returns>
     public bool TryAcquire(ref int count)
     {
         if (!this.IsValid)
@@ -65,9 +65,9 @@ public interface IRepeatableReadSemaphore
     }
 
     /// <summary>
-    /// Increments the acquisition count if the owner is valid. The caller must hold LockObject.
+    /// Adds a reference to the owner.
     /// </summary>
-    /// <returns>True if one reference was acquired; false if the owner is invalid.</returns>
+    /// <returns><see langword="true"/> if a reference was added; <see langword="false"/> if the owner is not valid.</returns>
     public bool TryAcquireOne()
     {
         if (!this.IsValid)
@@ -82,9 +82,9 @@ public interface IRepeatableReadSemaphore
     }
 
     /// <summary>
-    /// Locks the owner and acquires one reference if it is valid.
+    /// Takes the lock, and adds a reference to the owner.
     /// </summary>
-    /// <returns>True if one reference was acquired; false if the owner is invalid.</returns>
+    /// <returns><see langword="true"/> if a reference was added; <see langword="false"/> if the owner is not valid.</returns>
     public bool LockAndTryAcquireOne()
     {
         using (this.LockObject.EnterScope())
@@ -94,7 +94,7 @@ public interface IRepeatableReadSemaphore
     }
 
     /// <summary>
-    /// Releases one acquired reference. The caller must hold LockObject.
+    /// Removes a reference to the owner.
     /// </summary>
     public void ReleaseOne()
     {
@@ -102,7 +102,7 @@ public interface IRepeatableReadSemaphore
     }
 
     /// <summary>
-    /// Locks the owner and releases one acquired reference.
+    /// Takes the lock, and removes a reference to the owner.
     /// </summary>
     public void LockAndReleaseOne()
     {
@@ -113,9 +113,9 @@ public interface IRepeatableReadSemaphore
     }
 
     /// <summary>
-    /// Releases the supplied acquisition count and resets it to zero. The caller must hold LockObject.
+    /// Removes all references of the caller.
     /// </summary>
-    /// <param name="count">The count of resources acquired.</param>
+    /// <param name="count">The number of references that the caller has. It becomes 0.</param>
     public void Release(ref int count)
     {
         this.AcquisitionCount -= count;
@@ -123,9 +123,9 @@ public interface IRepeatableReadSemaphore
     }
 
     /// <summary>
-    /// Locks the owner, releases the supplied acquisition count, and resets it to zero.
+    /// Takes the lock, and removes all references of the caller.
     /// </summary>
-    /// <param name="count">The number of acquired references to release and reset to zero.</param>
+    /// <param name="count">The number of references that the caller has. It becomes 0.</param>
     public void LockAndRelease(ref int count)
     {
         if (count == 0)
@@ -140,10 +140,10 @@ public interface IRepeatableReadSemaphore
     }
 
     /// <summary>
-    /// Marks a valid owner as releasing and returns whether it has no active acquisitions.
+    /// Takes the lock, and changes a valid owner to <see cref="GoshujinState.Releasing"/>, so that it does not accept new writers.
     /// </summary>
-    /// <param name="state">Receives the owner's state after the release attempt.</param>
-    /// <returns>True if the owner was valid and had no acquisitions; otherwise false. A valid owner becomes Releasing in either case.</returns>
+    /// <param name="state">The state of the owner after the call.</param>
+    /// <returns><see langword="true"/> if the owner was valid and had no references, so that it can be released now; otherwise, <see langword="false"/>.</returns>
     public bool LockAndTryRelease(out GoshujinState state)
     {
         var result = false;
@@ -171,19 +171,19 @@ public interface IRepeatableReadSemaphore
     }
 
     /// <summary>
-    /// Marks the owner as obsolete. The caller must hold LockObject.
+    /// Changes the state to <see cref="GoshujinState.Obsolete"/>.
     /// </summary>
     public void SetObsolete()
         => this.State = GoshujinState.Obsolete;
 
     /// <summary>
-    /// Marks the owner as releasing. The caller must hold LockObject.
+    /// Changes the state to <see cref="GoshujinState.Releasing"/>.
     /// </summary>
     public void SetReleasing()
         => this.State = GoshujinState.Releasing;
 
     /// <summary>
-    /// Locks the owner and marks it as releasing without waiting for acquisitions to finish.
+    /// Takes the lock, and changes the state to <see cref="GoshujinState.Releasing"/>. Existing writers can still finish.
     /// </summary>
     public void LockAndSetReleasing()
     {

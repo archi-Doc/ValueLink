@@ -14,13 +14,32 @@ using Tinyhand.IO;
 namespace ValueLink.Integrality;
 
 /// <summary>
-/// Synchronizes an owner's objects with a remote owner using hashes and difference packets.
+/// Makes a local owner equal to a source owner, usually on another computer. It compares hashes, and transfers only the objects that differ.
 /// </summary>
-/// <typeparam name="TGoshujin">The type of the Goshujin.</typeparam>
-/// <typeparam name="TObject">The type of the Object.</typeparam>
+/// <typeparam name="TGoshujin">The type of the generated owner.</typeparam>
+/// <typeparam name="TObject">The type of the objects.</typeparam>
 /// <remarks>
-/// Configure limits and override Validate or Trim as needed. A run may make partial changes before failing. Serialize integration runs that target the same owner.
+/// The model needs <see cref="ValueLinkObjectAttribute.Integrality"/> = <see langword="true"/>, <c>[TinyhandObject]</c>, a unique link with an unmanaged struct key, and the isolation level <see cref="IsolationLevel.None"/> or <see cref="IsolationLevel.Serializable"/>.<br/>
+/// On the local side, call <see cref="Integrate(TGoshujin, IntegralityBrokerDelegate, CancellationToken)"/>. On the source side, answer each request with <see cref="Differentiate(TGoshujin, ReadOnlyMemory{byte})"/>. An instance can be shared by both sides, and by several owners.<br/>
+/// Use <see cref="ChainType.Ordered"/> for the unique link. The hash of an owner depends on the order of its unique chain, so the same objects in an <see cref="ChainType.Unordered"/> chain can give <see cref="IntegralityResult.Incomplete"/>.<br/>
+/// Hashes are cached. Value properties reset them, but after another change of an object, call <see cref="IIntegralityObject.ClearIntegralityHash"/>.<br/>
+/// Do not run two integrations of the same local owner at the same time.
 /// </remarks>
+/// <example>
+/// <code>
+/// var engine = new Integrality&lt;Item.GoshujinClass, Item&gt;
+/// {
+///     MaxItems = 1_000,
+///     RemoveIfItemNotFound = true,
+/// };
+///
+/// // SendAsync transfers the request to the source, which returns engine.Differentiate(source, request).
+/// var result = await engine.Integrate(local, (request, cancellationToken) => SendAsync(request, cancellationToken));
+/// if (result.IsSuccess)
+/// {// Both owners contain the same objects.
+/// }
+/// </code>
+/// </example>
 public class Integrality<TGoshujin, TObject> : IIntegralityEngine
     where TGoshujin : class, IGoshujin, IIntegralityGoshujin
     where TObject : class, ITinyhandSerializable<TObject>, IIntegralityObject
@@ -35,22 +54,29 @@ public class Integrality<TGoshujin, TObject> : IIntegralityEngine
     #region FieldAndProperty
 
     /// <summary>
-    /// Gets the limit on reported keys and accepted new items. Existing excess items are not automatically trimmed.
+    /// Gets the maximum number of objects that the source reports, and that the local owner accepts.
     /// </summary>
+    /// <remarks>
+    /// Set it to at least the number of objects in the source. Otherwise, <see cref="RemoveIfItemNotFound"/> also removes local objects that the source contains but did not report.<br/>
+    /// Local objects above the limit are not removed; override <see cref="Trim(TGoshujin, int)"/> to remove them.
+    /// </remarks>
     public required int MaxItems { get; init; }
 
     /// <summary>
-    /// Gets a value indicating whether local objects absent from the remote key list are removed during comparison.
+    /// Gets a value indicating whether local objects are removed if the source did not report their keys.
     /// </summary>
     public required bool RemoveIfItemNotFound { get; init; }
 
     /// <summary>
-    /// Gets the maximum byte length of an object-response packet; probe responses use MaxItems instead.
+    /// Gets the maximum size of a response with objects, in bytes. The default is <see cref="IntegralityConstants.DefaultMaxResponseLength"/>.
     /// </summary>
+    /// <remarks>
+    /// If the objects do not fit in one response, the next iteration requests the rest. An object that is larger than the limit cannot be transferred. The first response, which contains only keys and hashes, is limited by <see cref="MaxItems"/> instead.
+    /// </remarks>
     public int MaxResponseLength { get; init; } = IntegralityConstants.DefaultMaxResponseLength;
 
     /// <summary>
-    /// Gets the maximum number of object-request iterations after the initial probe.
+    /// Gets the maximum number of object requests in one run, without the first request, which compares hashes. The default is <see cref="IntegralityConstants.DefaultMaxIterationCount"/>.
     /// </summary>
     public int MaxIterationCount { get; init; } = IntegralityConstants.DefaultMaxIterationCount;
 
@@ -61,21 +87,30 @@ public class Integrality<TGoshujin, TObject> : IIntegralityEngine
         => this.Validate((TGoshujin)goshujin, (TObject)newItem, oldItem as TObject);
 
     /// <summary>
-    /// Integrates the specified object into the Goshujin.
+    /// Adds a single object that you received in another way to a local owner, or replaces the object with the same unique key.
     /// </summary>
-    /// <param name="goshujin">The Goshujin.</param>
-    /// <param name="obj">The object to integrate.</param>
-    /// <returns>The integration result.</returns>
+    /// <remarks>
+    /// Takes the lock of an owner with <see cref="IsolationLevel.Serializable"/>.
+    /// </remarks>
+    /// <param name="goshujin">The local owner.</param>
+    /// <param name="obj">The object to add.</param>
+    /// <returns><see cref="IntegralityResult.Success"/>; <see cref="IntegralityResult.InvalidData"/> if <see cref="Validate(TGoshujin, TObject, TObject)"/> rejected the object;
+    /// or <see cref="IntegralityResult.LimitExceeded"/> if the key is new and the owner already contains <see cref="MaxItems"/> objects.</returns>
     public IntegralityResult IntegrateObject(TGoshujin goshujin, TObject obj)
         => goshujin.IntegrateObject(this, obj);
 
     /// <summary>
-    /// Integrates the Goshujin using the specified broker delegate.
+    /// Makes a local owner equal to a source owner.
     /// </summary>
-    /// <param name="goshujin">The Goshujin.</param>
-    /// <param name="broker">The broker delegate.</param>
-    /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>The result and completed operation counts, including progress before an error response.</returns>
+    /// <remarks>
+    /// A changed object is replaced by a new instance, and the old instance loses its owner. An unsuccessful run can still have changed some objects; you can run it again.<br/>
+    /// Takes the lock of an owner with <see cref="IsolationLevel.Serializable"/> for each step, but not while it waits for a response.
+    /// </remarks>
+    /// <param name="goshujin">The local owner.</param>
+    /// <param name="broker">Sends a request to the source, and returns its response. Exceptions from this method are passed to the caller.</param>
+    /// <param name="cancellationToken">A token that is passed to <paramref name="broker"/>.</param>
+    /// <returns>The result and the number of changes. <see cref="IntegralityResult.Success"/> means that both owners have the same hash,
+    /// <see cref="IntegralityResult.Incomplete"/> that differences remain, and <see cref="IntegralityResult.InvalidData"/> that a response was not valid.</returns>
     public async Task<IntegralityResultAndCount> Integrate(TGoshujin goshujin, IntegralityBrokerDelegate broker, CancellationToken cancellationToken = default)
     {
         // Probe
@@ -193,37 +228,42 @@ public class Integrality<TGoshujin, TObject> : IIntegralityEngine
     }
 
     /// <summary>
-    /// Creates a response to a synchronization request.
+    /// Creates the response of the source owner to a request of <see cref="Integrate(TGoshujin, IntegralityBrokerDelegate, CancellationToken)"/>.
     /// </summary>
-    /// <param name="target">The target Goshujin.</param>
-    /// <param name="request">The data sent from the source to the target when calculating the difference.</param>
-    /// <returns>The data sent from the target to the source for integration.</returns>
     /// <remarks>
-    /// The caller owns the returned buffer and must return it after use.
+    /// Call <c>Return()</c> on the result after you have sent it. If you pass the result directly to <c>Integrate</c> in the same process, <c>Integrate</c> returns it.<br/>
+    /// Takes the lock of an owner with <see cref="IsolationLevel.Serializable"/>. A request that is not valid does not cause an exception, but a response that ends the run with <see cref="IntegralityResult.InvalidData"/>.
     /// </remarks>
+    /// <param name="target">The source owner.</param>
+    /// <param name="request">The request that the source received.</param>
+    /// <returns>The response to send back.</returns>
     public BytePool.RentedMemory Differentiate(TGoshujin target, ReadOnlyMemory<byte> request)
         => target.Differentiate(this, request);
 
     /// <summary>
-    /// Validates the specified new item in the Goshujin.<br/>
-    /// If Goshujin's isolation level is set to <see cref="IsolationLevel.Serializable"/>, this function will be executed within a lock (goshujin.LockObject) statement.
+    /// Decides whether a received object is added to the local owner. Override it, for example, to reject older versions. The default accepts every object.
     /// </summary>
-    /// <param name="goshujin">The Goshujin.</param>
-    /// <param name="newItem">The new item to validate.</param>
-    /// <param name="oldItem">The old item with the same key to compare against.</param>
-    /// <returns><c>true</c> if the new item is valid; otherwise, <c>false</c>.</returns>
+    /// <remarks>
+    /// With <see cref="IsolationLevel.Serializable"/>, the lock of the owner is held during this method. The lock is not reentrant: do not take it, and do not call methods that take it, such as <c>GetArray</c>.<br/>
+    /// An exception from this method ends <c>Integrate</c> with <see cref="IntegralityResult.InvalidData"/>.
+    /// </remarks>
+    /// <param name="goshujin">The local owner.</param>
+    /// <param name="newItem">The received object.</param>
+    /// <param name="oldItem">The local object with the same unique key, or <see langword="null"/> if there is none.</param>
+    /// <returns><see langword="true"/> to add the received object, which replaces the local one; <see langword="false"/> to ignore it.</returns>
     public virtual bool Validate(TGoshujin goshujin, TObject newItem, TObject? oldItem)
         => true;
 
     /// <summary>
-    /// Optionally removes objects after integration. The default removes none; Serializable owners call this under their lock.
+    /// Called at the end of a run, except when both owners were equal from the beginning. Override it to remove objects that you do not want to keep, for example the oldest ones. The default removes nothing.
     /// </summary>
     /// <remarks>
-    /// The Serializable owner lock is non-reentrant: do not acquire it again or call owner members that take it, such as GetArray or the owner's GetIntegralityHash.
+    /// With <see cref="IsolationLevel.Serializable"/>, the lock of the owner is held during this method. The lock is not reentrant: do not take it, and do not call methods that take it, such as <c>GetArray</c>.<br/>
+    /// If the local owner then differs from the source, the result is <see cref="IntegralityResult.Incomplete"/>.
     /// </remarks>
-    /// <param name="goshujin">The Goshujin.</param>
-    /// <param name="integratedCount">The number of successfully integrated objects.</param>
-    /// <returns>The number of objects trimmed.</returns>
+    /// <param name="goshujin">The local owner.</param>
+    /// <param name="integratedCount">The number of objects that this run added or replaced.</param>
+    /// <returns>The number of objects that you removed.</returns>
     public virtual int Trim(TGoshujin goshujin, int integratedCount)
     {
         return 0;
